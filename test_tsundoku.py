@@ -57,5 +57,14 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(t.list_books(False), [])
 
 
+class CandidatesTest(unittest.TestCase):
+    def test_leave_one_out(self):
+        self.assertEqual(list(t.candidates("dune herbet")), ["dune herbet"])  # too short to drop words
+        c = list(t.candidates("dune frank herbet"))
+        self.assertEqual(c[0], "dune frank herbet")
+        self.assertIn("dune frank", c)
+        self.assertEqual(len(c), 4)
+
+
 if __name__ == "__main__":
     unittest.main()

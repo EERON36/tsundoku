@@ -80,19 +80,33 @@ def list_books(archived):
 
 # ---------- book lookup (Open Library, no key needed) ----------
 
+def candidates(text):
+    """The full text, then (for typos) the text with one word left out at a time."""
+    words = text.split()
+    yield text
+    if 3 <= len(words) <= 8:
+        for i in reversed(range(len(words))):  # drop author words before title words
+            yield " ".join(words[:i] + words[i + 1:])
+
+
 async def lookup(text):
     """Best match for loose 'title author' text. Falls back to the raw text if nothing is found."""
-    book = {"title": text, "author": "", "cover": None, "link": None}
+    book = {"title": text, "author": "", "cover": None, "link": None, "found": False}
+    docs = []
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as s:
-            async with s.get("https://openlibrary.org/search.json",
-                             params={"q": text, "limit": 1,
-                                     "fields": "title,author_name,cover_i,key"}) as r:
-                docs = (await r.json()).get("docs", [])
+            for q in candidates(text):
+                async with s.get("https://openlibrary.org/search.json",
+                                 params={"q": q, "limit": 1,
+                                         "fields": "title,author_name,cover_i,key"}) as r:
+                    docs = (await r.json()).get("docs", [])
+                if docs:
+                    break
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
         return book
     if docs:
         d = docs[0]
+        book["found"] = True
         book["title"] = d.get("title") or text
         book["author"] = ", ".join(d.get("author_name", [])[:2])
         if d.get("cover_i"):
@@ -115,8 +129,9 @@ async def on_message(msg):
         return
     book = await lookup(msg.content.strip())
     book_id = add_book(book, msg.id)
+    note = "Saved." if book["found"] else "Couldn't find it, so I saved it as you typed it."
     embed = discord.Embed(title=book["title"], url=book["link"],
-                          description=f"{book['author']}\n\nSaved. React {UNDO} to undo.")
+                          description=f"{book['author']}\n\n{note} React {UNDO} to undo.")
     if book["cover"]:
         embed.set_thumbnail(url=book["cover"])
     reply = await msg.reply(embed=embed, mention_author=False)
