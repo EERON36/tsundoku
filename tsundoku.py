@@ -15,12 +15,22 @@ from contextlib import contextmanager
 import aiohttp
 import discord
 from aiohttp import web
+from PIL import Image
 
 TOKEN = os.environ.get("DISCORD_TOKEN", "")
 CHANNEL_ID = int(os.environ.get("READING_CHANNEL_ID") or 0)
+HARDCOVER_TOKEN = os.environ.get("HARDCOVER_TOKEN", "").strip().removeprefix("Bearer ").strip()
 DB_PATH = os.environ.get("DB_PATH", "tsundoku.db")
 PORT = int(os.environ.get("PORT", "8080"))
 UNDO = "❌"
+ADD = "➕"
+running = set()  # background tasks; asyncio only keeps weak references, so hold them here
+
+
+def background(coro):
+    task = asyncio.get_running_loop().create_task(coro)
+    running.add(task)
+    task.add_done_callback(running.discard)
 
 
 # ---------- database ----------
@@ -207,14 +217,30 @@ async def lookup(text):
 
 
 # ---------- cover cache ----------
-# Open Library covers take 2-3 s each (two redirects), so each one is downloaded once and served locally.
+# Open Library covers take 2-3 s each (two redirects), so each one is downloaded once and served locally,
+# shrunk: Hardcover sends pictures up to 2560 px tall, and the page shows them about 40 px wide.
 
 COVERS_DIR = os.path.join(os.path.dirname(DB_PATH) or ".", "covers")
+COVER_SIZE = 300  # px, the longest side
 cache_lock = asyncio.Lock()
 
 
 def cover_path(book_id):
     return os.path.join(COVERS_DIR, f"{book_id}.jpg")
+
+
+def shrink(data):
+    """The picture as a small JPEG, or None if it isn't a real cover."""
+    if len(data) < 1000:  # Open Library sends a tiny blank image when it has no cover
+        return None
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.thumbnail((COVER_SIZE, COVER_SIZE))
+        out = io.BytesIO()
+        img.convert("RGB").save(out, "JPEG", quality=85)
+        return out.getvalue()
+    except (OSError, Image.DecompressionBombError):  # not a picture
+        return None
 
 
 async def fetch_cover(session, book_id, url):
@@ -224,7 +250,8 @@ async def fetch_cover(session, book_id, url):
             data = await r.read() if r.status == 200 else b""
     except (aiohttp.ClientError, asyncio.TimeoutError):
         return None  # network trouble: try again next time
-    if len(data) < 1000:  # Open Library sends a tiny blank image when it has no cover
+    data = await asyncio.to_thread(shrink, data)
+    if not data:
         with db() as con:
             con.execute("UPDATE books SET cover = NULL WHERE id = ?", (book_id,))
         return None
@@ -251,18 +278,15 @@ async def cache_covers():
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as s:
             await download_covers(s)
             if HARDCOVER_TOKEN:
-                async def find(title, author):
-                    await asyncio.sleep(1.1)  # Hardcover allows about 60 requests a minute
-                    return await hardcover_book(s, title, author)
                 try:
-                    await enrich(find)
-                except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError) as err:
+                    await enrich(lambda title, author: hardcover_book(s, title, author))
+                except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError, ValueError) as err:
                     print(f"Hardcover lookup stopped, will retry on the next add or restart: {err}")
                 await download_covers(s)
 
 
 def start_caching():
-    asyncio.get_running_loop().create_task(cache_covers())
+    background(cache_covers())
 
 
 # ---------- Discord bot ----------
@@ -278,7 +302,7 @@ async def on_ready():
     print(f"Discord: logged in as {client.user}, watching channel {CHANNEL_ID}")
     if HARDCOVER_TOKEN and not series_task_started:  # on_ready also fires after reconnects
         series_task_started = True
-        asyncio.get_running_loop().create_task(weekly_series_check())
+        background(weekly_series_check())
 
 
 @client.event
@@ -286,7 +310,7 @@ async def on_message(msg):
     if msg.author.bot or msg.channel.id != CHANNEL_ID or not msg.content.strip():
         return
     async with msg.channel.typing():
-        book = await lookup(msg.content.strip())
+        book = await lookup(msg.content.strip()[:200])  # an embed title holds at most 256 characters
     book_id = add_book(book, msg.id)
     note = "Saved." if book["found"] else "Couldn't find it, so I saved it as you typed it."
     embed = discord.Embed(title=book["title"], url=book["link"],
@@ -303,6 +327,7 @@ async def on_message(msg):
                 await reply.edit(embed=embed, attachments=[discord.File(path, "cover.jpg")])
             except discord.NotFound:
                 pass  # the reply was undone while the cover downloaded
+    start_caching()  # Hardcover: audiobook, and a cover if Open Library had none
 
 
 @client.event
@@ -324,8 +349,6 @@ async def on_raw_reaction_add(payload):
 # Once a week, for each series with a finished or current book, ask Hardcover for books past the highest
 # number on the list and post the next one to the reading channel once (and again when an announced one is out).
 
-HARDCOVER_TOKEN = os.environ.get("HARDCOVER_TOKEN", "").strip().removeprefix("Bearer ").strip()
-ADD = "➕"
 WEEK = 7 * 24 * 3600
 SKIP_WORDS = ("box set", "boxed set", "boxset", "collection", "omnibus", "books 1", "deluxe", "bundle", "trilogy set")
 SERIES_QUERY = """query ($name: String!) {
@@ -391,7 +414,16 @@ def next_book(found, top, titles, today):
     return {**best[1], "released": best[1]["date"] <= today}
 
 
+hardcover_lock = asyncio.Lock()
+
+
 async def hardcover(session, query, variables):
+    async with hardcover_lock:  # Hardcover allows about 60 requests a minute, shared by every caller
+        await asyncio.sleep(1.1)
+        return await hardcover_call(session, query, variables)
+
+
+async def hardcover_call(session, query, variables):
     async with session.post("https://api.hardcover.app/v1/graphql", json={"query": query, "variables": variables},
                             headers={"authorization": f"Bearer {HARDCOVER_TOKEN}"}) as r:
         data = await r.json()
@@ -485,16 +517,12 @@ async def add_from_alert(payload):
 
 async def weekly_series_check():
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as s:
-        async def fetch(name):
-            await asyncio.sleep(1.1)  # Hardcover allows about 60 requests a minute
-            return await hardcover_series(s, name)
-
         while True:
             with db() as con:
                 last = con.execute("SELECT value FROM meta WHERE key = 'series_checked'").fetchone()
             if time.time() - float(last["value"] if last else 0) >= WEEK:
                 try:
-                    print(f"Series check: posted {await check_series(fetch, post_alert)} new books")
+                    print(f"Series check: posted {await check_series(lambda name: hardcover_series(s, name), post_alert)} new books")
                     with db() as con:
                         con.execute("INSERT OR REPLACE INTO meta VALUES ('series_checked', ?)", (str(time.time()),))
                 except Exception as err:  # keep the bot alive; try again in an hour
@@ -571,7 +599,6 @@ padding:.55rem .6rem;border-radius:8px;transition:background-color .15s}
 .cover{display:block;width:100%;height:auto;aspect-ratio:2/3;object-fit:cover;border-radius:3px;
 box-shadow:0 1px 2px rgba(0,0,0,.18),0 2px 6px rgba(0,0,0,.1);background:var(--fill)}
 .made{background:linear-gradient(160deg,hsl(var(--h) 42% 40%),hsl(var(--h) 46% 26%))}
-.made *{display:none}
 .now .rows{background:var(--raised);border-radius:12px;box-shadow:var(--sheet);padding:.4rem}
 .now .row{grid-template-columns:2.75rem 1fr auto;gap:1.1rem;padding:.7rem .75rem}
 .now .row+.row::before{left:4.6rem;right:.75rem}
@@ -636,8 +663,7 @@ def cover(b):
     if src:
         return f'<img class="cover" src="{e(src)}" alt="" loading="lazy" width="400" height="600">'
     hue = zlib.crc32(b["title"].encode()) % 360  # same title, same colour, every time
-    return (f'<div class="cover made" style="--h:{hue}" aria-hidden="true">'
-            f'<b>{e(b["title"])}</b><small>{e(b["author"])}</small></div>')
+    return f'<div class="cover made" style="--h:{hue}" aria-hidden="true"></div>'
 
 
 def heading(b):
@@ -683,7 +709,6 @@ tabs.forEach((t, i) => {
 let matches = 0;
 function search() {
   const text = find.value.trim(), q = text.toLowerCase();
-  document.body.classList.toggle("searching", !!q);
   addBtn.hidden = !q;
   addBtn.textContent = q ? "Add “" + text + "”" : "Add";
   matches = 0;

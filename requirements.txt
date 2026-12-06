@@ -1,1 +1,2 @@
 discord.py==2.*
+pillow==11.*

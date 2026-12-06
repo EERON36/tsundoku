@@ -1,72 +1,64 @@
-# Tsundoku
+<p align="center">
+  <img src="assets/avatar.png" width="96" alt="">
+</p>
 
-*Tsundoku: buying books and letting them pile up unread.*
+<h1 align="center">Tsundoku</h1>
 
-A small self-hosted "want to read" list. Post a book in a Discord channel and it's saved. Finished books are logged in Goodreads, so this app only collects books to read next.
+<p align="center">
+  <em>積ん読: buying books and letting them pile up unread.</em><br>
+  A small, self-hosted want-to-read list. Post a book in Discord, and it's saved with its cover.
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+    <img src="docs/screenshot-light.png" alt="The Tsundoku page: a sidebar with To read, Finished and Did not finish, a search bar, a Reading now card, and a list of books with covers and Audiobook labels." width="900">
+  </picture>
+</p>
 
 ## What it does
 
-- Collects books you want to read.
-- Later: tells you when a series you've read gets a new book.
+- **Collects books from Discord.** Post `Dune Frank Herbert` in your reading channel. The bot finds the book, saves it and replies with the cover. React ❌ to undo.
+- **Shows a clean web page.** One bar searches your books or adds a new one. Books move between To read, Reading, Finished and Did not finish.
+- **Keeps Goodreads in charge.** Import your Goodreads library once. After that, the Reading and Finished buttons open the book on Goodreads, so you can mark it there too. Goodreads has no public API, so this part stays manual.
+- **Tells you when a series continues.** Once a week, it checks every series you've read from. When the next book is announced or comes out, it posts in Discord. React ➕ to add it.
+- **Marks audiobooks.** Books with an audiobook get a small label. Typing "audiobook" in the search bar shows only those.
 
-## Adding books
+## Quick start
 
-1. Post the title and author in a Discord reading channel, for example `Dune Frank Herbert`.
-2. Or type them into a simple web page.
-3. The app looks the book up and replies with the cover and "Saved". React with ❌ to undo.
-
-## Each entry
-
-- Title
-- Author
-- Date added
-- Cover
-- Status: to read, reading or finished
-
-## Using the list
-
-- Browse it on the web page.
-- Click **Reading** when you start a book and **Finished** when you're done. Both open the book on Goodreads in a new tab, so you can mark it there. Goodreads has no public API, so this can't be automatic.
-
-## Where it runs
-
-One Docker container. It starts on an always-on Docker host, then moves to a Proxmox container once it works.
-
-## Tech
-
-- Python, with a Discord library and a small built-in web page
-- SQLite, a single database file that is easy to back up
-
-## Version 1 (smallest useful build)
-
-- Discord channel intake
-- Book lookup and saving
-- ❌ reaction to undo
-- Web page to view, add and archive
-
-## Setup
-
-### 1. Make the Discord bot
-
-1. In the Discord Developer Portal, create an application, then open **Bot** and copy the token.
-2. On the same page, turn on **Message Content Intent**.
-3. Under **OAuth2 > URL Generator**, tick `bot`, then the permissions View Channels, Send Messages, Embed Links, Add Reactions and Read Message History. Open the link and add the bot to your server.
-4. Create a `#reading` channel. Turn on Developer Mode in Discord, right-click the channel and copy its ID.
-
-### 2. Run it
+You need Docker and a Discord bot (see below).
 
 ```sh
 git clone https://github.com/EERON36/tsundoku.git
 cd tsundoku
-cp .env.example .env   # paste the token and channel ID
-docker compose up -d --build
+./setup.sh
 ```
 
-The web page is on port 8095. The list is stored in `./data/tsundoku.db`, so back up that folder.
+`setup.sh` asks for the bot token, the channel and an optional Hardcover key. Then it starts the container. To change a setting later, run it again; press Enter to keep a value.
 
-The web page has no login. Keep it on your home network.
+The page runs on port 8095. Everything is stored in `./data`, so that is the folder to back up.
 
-### Homepage dashboard (optional)
+The page has no login. Keep it on your home network.
+
+## Make the Discord bot
+
+1. In the [Discord Developer Portal](https://discord.com/developers/applications), create an application. Open **Bot** and copy the token.
+2. On the same page, turn on **Message Content Intent**.
+3. Under **OAuth2**, then **URL Generator**, tick `bot`. Then tick View Channels, Send Messages, Embed Links, Attach Files, Add Reactions and Read Message History. Open the link to add the bot to your server.
+4. Make a reading channel. Turn on Developer Mode in Discord, right-click the channel and copy its ID.
+
+## Series alerts and audiobooks (optional)
+
+Both use [Hardcover](https://hardcover.app), a free book database with an API.
+
+1. Make a free account, then copy your API key from **Settings**, then **API**.
+2. Run `./setup.sh` again and paste the key.
+
+With a key, Tsundoku also fills in covers that Open Library doesn't have, which is common for Kindle and self-published books.
+
+## Homepage dashboard (optional)
+
+For [Homepage](https://gethomepage.dev), this widget shows the size of your pile:
 
 ```yaml
 - Tsundoku:
@@ -83,15 +75,22 @@ The web page has no login. Keep it on your home network.
           label: Reading
 ```
 
-### Tests
+## How it's built
+
+- One Python file, [tsundoku.py](tsundoku.py): a [discord.py](https://discordpy.readthedocs.io) bot and an [aiohttp](https://docs.aiohttp.org) web page in the same process.
+- SQLite for storage. Old databases are upgraded on startup.
+- [Open Library](https://openlibrary.org/developers/api) for lookups and covers. It needs no key, and it tolerates typos by retrying with one word left out at a time.
+- [Hardcover](https://docs.hardcover.app/api/getting-started/)'s GraphQL API for series, audiobooks and missing covers.
+- Covers are shrunk to 300 px and served locally, so the page loads fast.
+- Server-rendered HTML with a little plain JavaScript. There is no build step. It follows your system's light or dark mode.
+
+Run the tests:
 
 ```sh
 pip install -r requirements.txt
 python -m unittest
 ```
 
-## New books in your series
+## Made with Claude Code
 
-Once a week, Tsundoku checks Hardcover for every series where you've finished or are reading a book. Each book after your highest book number gets one post in the reading channel, saying it's out now or when it's coming. React ➕ on the post to add it to your list. Box sets, collections and half-number novellas are skipped.
-
-To turn it on, make a free account at hardcover.app, copy your API key from Settings, then run `./setup.sh` again and paste it.
+This project was built by talking it through with [Claude Code](https://claude.com/claude-code): the plan, the code, the design, the tests and the deploys. The commits show how it grew, one pull request at a time.
