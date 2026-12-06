@@ -86,7 +86,9 @@ def remove_by_message(message_id):
                           (message_id, message_id)).fetchone()
         if row:
             con.execute("DELETE FROM books WHERE id = ?", (row["id"],))
-        return row
+    if row and os.path.exists(cover_path(row["id"])):
+        os.remove(cover_path(row["id"]))  # ids get reused, so a stale cover would show on the next book
+    return row
 
 
 STATUSES = ("reading", "to-read", "finished", "dnf")
@@ -195,6 +197,51 @@ async def lookup(text):
     return book
 
 
+# ---------- cover cache ----------
+# Open Library covers take 2-3 s each (two redirects), so each one is downloaded once and served locally.
+
+COVERS_DIR = os.path.join(os.path.dirname(DB_PATH) or ".", "covers")
+cache_lock = asyncio.Lock()
+
+
+def cover_path(book_id):
+    return os.path.join(COVERS_DIR, f"{book_id}.jpg")
+
+
+async def fetch_cover(session, book_id, url):
+    """Download one cover. Returns the local path, or None if there is no real cover."""
+    try:
+        async with session.get(url) as r:
+            data = await r.read() if r.status == 200 else b""
+    except (aiohttp.ClientError, asyncio.TimeoutError):
+        return None  # network trouble: try again next time
+    if len(data) < 1000:  # Open Library sends a tiny blank image when it has no cover
+        with db() as con:
+            con.execute("UPDATE books SET cover = NULL WHERE id = ?", (book_id,))
+        return None
+    os.makedirs(COVERS_DIR, exist_ok=True)
+    tmp = cover_path(book_id) + ".part"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, cover_path(book_id))
+    return cover_path(book_id)
+
+
+async def cache_covers():
+    """Download every cover not cached yet, one at a time."""
+    async with cache_lock:
+        with db() as con:
+            rows = con.execute("SELECT id, cover FROM books WHERE cover IS NOT NULL").fetchall()
+        todo = [r for r in rows if not os.path.exists(cover_path(r["id"]))]
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as s:
+            for r in todo:
+                await fetch_cover(s, r["id"], r["cover"])
+
+
+def start_caching():
+    asyncio.get_running_loop().create_task(cache_covers())
+
+
 # ---------- Discord bot ----------
 
 intents = discord.Intents.default()
@@ -211,16 +258,24 @@ async def on_ready():
 async def on_message(msg):
     if msg.author.bot or msg.channel.id != CHANNEL_ID or not msg.content.strip():
         return
-    book = await lookup(msg.content.strip())
+    async with msg.channel.typing():
+        book = await lookup(msg.content.strip())
     book_id = add_book(book, msg.id)
     note = "Saved." if book["found"] else "Couldn't find it, so I saved it as you typed it."
     embed = discord.Embed(title=book["title"], url=book["link"],
                           description=f"{book['author']}\n\n{note} React {UNDO} to undo.")
-    if book["cover"]:
-        embed.set_thumbnail(url=book["cover"])
-    reply = await msg.reply(embed=embed, mention_author=False)
+    reply = await msg.reply(embed=embed, mention_author=False)  # reply now, add the cover when it arrives
     set_reply(book_id, reply.id)
     await reply.add_reaction(UNDO)
+    if book["cover"]:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as s:
+            path = await fetch_cover(s, book_id, book["cover"])
+        if path:
+            embed.set_thumbnail(url="attachment://cover.jpg")
+            try:
+                await reply.edit(embed=embed, attachments=[discord.File(path, "cover.jpg")])
+            except discord.NotFound:
+                pass  # the reply was undone while the cover downloaded
 
 
 @client.event
@@ -279,7 +334,8 @@ def book_li(b):
     link = b["link"] or (goodreads_url(b) if b["goodreads_id"] else None)
     if link:
         title = f'<a href="{e(link)}">{title}</a>'
-    cover = f'<img src="{e(b["cover"])}" alt="" loading="lazy">' if b["cover"] else ""
+    src = f"/covers/{b['id']}.jpg" if os.path.exists(cover_path(b["id"])) else b["cover"]
+    cover = f'<img src="{e(src)}" alt="" loading="lazy">' if src else ""
     series = f' · {e(b["series"])} #{e(b["series_no"])}' if b["series"] else ""
     buttons = "".join(button(b, s, label) for s, label in BUTTONS[b["status"]])
     return (f'<li>{cover}<span class="t">{title}<br><small>{e(b["author"])}{series} · added '
@@ -305,6 +361,7 @@ async def add(request):
     text = (await request.post()).get("q", "").strip()
     if text:
         add_book(await lookup(text[:200]))
+        start_caching()
     raise web.HTTPSeeOther("/")
 
 
@@ -320,7 +377,8 @@ async def import_page(request):
         if not hasattr(f, "file"):
             raise ValueError("No file was chosen.")
         added, updated = import_goodreads(f.file.read().decode("utf-8-sig"))
-        msg = f"Imported {added} new books and updated {updated}."
+        msg = f"Imported {added} new books and updated {updated}. Covers will load over the next few minutes."
+        start_caching()
     except (ValueError, KeyError, UnicodeDecodeError) as err:
         msg = f"Import failed: {err}"
     return web.Response(content_type="text/html", text=(
@@ -345,6 +403,8 @@ def make_app():
                     web.post(r"/books/{id:\d+}/{status:to-read|reading|finished|dnf}", change_status),
                     web.post("/import", import_page),
                     web.get("/api/books", api_books)])
+    os.makedirs(COVERS_DIR, exist_ok=True)
+    app.router.add_static("/covers", COVERS_DIR)
     return app
 
 
@@ -354,6 +414,7 @@ async def main():
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", PORT).start()
     print(f"Web page on port {PORT}")
+    start_caching()
     if TOKEN:
         discord.utils.setup_logging()  # show connection errors in docker logs
         await client.start(TOKEN)

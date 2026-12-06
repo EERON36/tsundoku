@@ -103,6 +103,32 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(t.parse_title("Quiet: The Power (Penguin Great Ideas)"),
                          ("Quiet: The Power (Penguin Great Ideas)", None, None))
 
+    async def test_cover_cache(self):
+        class FakeResponse:
+            def __init__(self, data): self.status, self.data = 200, data
+            async def read(self): return self.data
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
+
+        class FakeSession:
+            def get(self, url): return FakeResponse(b"x" * 5000 if "real" in url else b"GIF89a")
+
+        real = t.add_book({**FAKE, "cover": "https://example.test/real.jpg"}, msg_id=10)
+        blank = t.add_book({**FAKE, "cover": "https://example.test/blank.jpg"})
+        self.assertEqual(await t.fetch_cover(FakeSession(), real, "https://example.test/real.jpg"),
+                         t.cover_path(real))
+        self.assertIsNone(await t.fetch_cover(FakeSession(), blank, "https://example.test/blank.jpg"))
+
+        page = await (await self.web.get("/")).text()
+        self.assertIn(f'src="/covers/{real}.jpg"', page)
+        async with self.web.get(f"/covers/{real}.jpg") as r:
+            self.assertEqual(len(await r.read()), 5000)
+        with t.db() as con:  # a blank cover is forgotten, so it isn't fetched again
+            self.assertIsNone(con.execute("SELECT cover FROM books WHERE id = ?", (blank,)).fetchone()[0])
+
+        t.remove_by_message(10)  # undo deletes the cached cover too
+        self.assertFalse(os.path.exists(t.cover_path(real)))
+
     async def test_api(self):
         t.add_book(FAKE)
         data = await (await self.web.get("/api/books")).json()
