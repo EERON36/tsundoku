@@ -33,7 +33,7 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
         page = await (await self.web.get("/")).text()
         self.assertIn('To read <span class="count">1</span>', page)
         self.assertIn("Dune &lt;script&gt;", page)  # escaped
-        self.assertNotIn("<script>", page)
+        self.assertNotIn("Dune <script>", page)
 
         book_id = t.list_books("to-read")[0]["id"]
         for status in ("reading", "finished"):

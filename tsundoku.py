@@ -301,7 +301,7 @@ CSS = """
 --on-accent:#00172e;--tint:rgba(77,163,255,.16);--tint-hover:rgba(77,163,255,.26);--line:rgba(255,255,255,.14);
 --shadow:0 6px 18px rgba(0,0,0,.55);--lift:0 16px 34px rgba(0,0,0,.7)}}
 *{box-sizing:border-box}
-html{font-size:20px;-webkit-text-size-adjust:100%}
+html{font-size:17px;-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--text);line-height:1.45;-webkit-font-smoothing:antialiased;
 font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
 ::selection{background:var(--accent);color:var(--on-accent)}
@@ -326,8 +326,8 @@ display:inline-flex;align-items:center;justify-content:center;transition:backgro
 .btn.primary:hover{background:color-mix(in srgb,var(--accent) 86%,#000);color:var(--on-accent)}
 .add .btn{min-height:3rem;font-size:1rem;padding:.6rem 1.4rem}
 form{margin:0}
-section{margin-top:4rem}
-h2{font-size:1.75rem;line-height:1.2;letter-spacing:-.02em;margin:0 0 1.75rem;display:flex;align-items:baseline;gap:.6rem}
+section{margin-top:3rem}
+h2{font-size:1.75rem;line-height:1.2;letter-spacing:-.02em;margin:0 0 .75rem;display:flex;align-items:baseline;gap:.6rem}
 .count{color:var(--muted);font-weight:500}
 h3{margin:0;letter-spacing:-.01em}
 .meta{color:var(--muted);margin:.2rem 0 0;font-size:.85rem}
@@ -337,24 +337,13 @@ h3{margin:0;letter-spacing:-.01em}
 background:linear-gradient(160deg,hsl(var(--h) 42% 34%),hsl(var(--h) 46% 24%));overflow:hidden}
 .made b{font-size:1rem;line-height:1.2;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
 .made small{font-size:.7rem;opacity:.9}
-.reading{display:grid;grid-template-columns:repeat(auto-fill,minmax(24rem,1fr));gap:1.75rem}
-.now{display:grid;grid-template-columns:7.5rem 1fr;gap:1.5rem;align-items:center;background:var(--raised);
-border-radius:16px;padding:1.5rem;box-shadow:var(--shadow)}
-.now h3{font-size:1.35rem;line-height:1.25}
-.now .meta{font-size:.95rem}
-.now .actions{margin-top:1.25rem}
-.shelf{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(11rem,1fr));gap:2.75rem 2rem}
-.book .cover{transition:transform .45s var(--ease),box-shadow .45s var(--ease)}
-.book:hover .cover,.book:focus-within .cover{transform:translateY(-6px);box-shadow:var(--lift)}
-.book h3{font-size:1rem;line-height:1.3;margin-top:1rem}
-.book{display:flex;flex-direction:column}
-.book .actions{margin-top:auto;padding-top:.9rem}
-.book form{flex:1 1 100%}
-.book .btn{width:100%}
 .empty{color:var(--muted);font-size:1.05rem;margin:0}
 details{border-top:1px solid var(--line)}
 details:last-of-type{border-bottom:1px solid var(--line)}
-section.folds{margin-top:4.5rem}
+section.folds{margin-top:3.5rem}
+.find{margin-top:2rem;max-width:24rem}
+.find input{width:100%;font:inherit;min-height:3rem;padding:.7rem 1.1rem;border-radius:12px;border:1px solid var(--line);background:var(--raised);color:var(--text)}
+.find input::placeholder{color:var(--muted);opacity:1}
 summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:.9rem;min-height:3.5rem;padding:1rem 0;
 font-size:1.4rem;font-weight:600;letter-spacing:-.015em}
 summary::-webkit-details-marker{display:none}
@@ -362,9 +351,11 @@ summary::before{content:"";flex:none;width:.55rem;height:.55rem;margin:0 .2rem;b
 border-bottom:3px solid var(--muted);transform:rotate(-45deg);transition:transform .3s var(--ease)}
 details[open] summary::before{transform:rotate(45deg)}
 summary:hover{color:var(--accent)}
-.rows{list-style:none;padding:0;margin:0 0 2rem}
-.row{display:grid;grid-template-columns:3rem 1fr auto;gap:1.25rem;align-items:center;padding:.8rem 0}
-.row+.row{border-top:1px solid var(--line)}
+.rows{list-style:none;padding:0;margin:0}
+details .rows{margin-bottom:1.5rem}
+.row{display:grid;grid-template-columns:2.6rem 1fr auto;gap:1.25rem;align-items:center;padding:.75rem .5rem;border-radius:10px}
+.row:hover{background:var(--tint)}
+.row+.row{box-shadow:0 -1px 0 var(--line)}
 .row .cover{border-radius:5px;box-shadow:none}
 .row .made{padding:0}
 .row .made *{display:none}
@@ -378,15 +369,13 @@ border:0;border-radius:12px;background:var(--tint);color:var(--accent);cursor:po
 .message{max-width:40rem;margin:6rem auto 0}
 .message p{font-size:1.25rem;margin:0 0 2rem}
 @media (max-width:700px){
-html{font-size:18px}
+html{font-size:16px}
 main{padding:2rem 1.25rem 4rem}
 h1{font-size:2.2rem}
 .add{flex-basis:100%}
 section{margin-top:3rem}
-.reading{grid-template-columns:1fr}
-.now{grid-template-columns:6.5rem 1fr;gap:1.25rem;padding:1.25rem}
-.shelf{grid-template-columns:repeat(2,minmax(0,1fr));gap:2.25rem 1.25rem}
-.row{grid-template-columns:2.6rem 1fr}
+.row{grid-template-columns:2.4rem 1fr;gap:1rem;padding:.75rem .25rem}
+.find{max-width:none}
 .row .actions{grid-column:2}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -436,16 +425,21 @@ def heading(b):
     return f'<h3>{title}</h3><p class="meta">{e(b["author"])}{series}</p>'
 
 
-def now_card(b):
-    return f'<article class="now">{cover(b)}<div>{heading(b)}{buttons(b)}</div></article>'
-
-
-def shelf_card(b):
-    return f'<li class="book">{cover(b)}{heading(b)}{buttons(b)}</li>'
-
-
 def row(b):
     return f'<li class="row">{cover(b)}<div>{heading(b)}</div>{buttons(b)}</li>'
+
+
+# Filters rows by title, author or series as you type, opening folded lists that have matches.
+FIND_SCRIPT = """<script>
+const find = document.getElementById("find");
+find.addEventListener("input", () => {
+  const q = find.value.trim().toLowerCase();
+  for (const r of document.querySelectorAll(".row")) r.hidden = !r.children[1].textContent.toLowerCase().includes(q);
+  for (const d of document.querySelectorAll("details:not(.import)")) {
+    if (q) d.open = [...d.querySelectorAll(".row")].some(r => !r.hidden);
+  }
+});
+</script>"""
 
 
 def count_heading(status, rows):
@@ -463,11 +457,13 @@ async def index(_):
         '<button class="btn primary">Add</button></form></header>'
         '<p class="note">Start reading, Finished and Did not finish also open the book on Goodreads '
         'in a new tab, so you can mark it there.</p>'
+        '<div class="find"><input type="search" id="find" placeholder="Find a book" aria-label="Find a book" '
+        'autocomplete="off"></div>'
     ]
     if lists["reading"]:
         parts.append(f'<section><h2>{count_heading("reading", lists["reading"])}</h2>'
-                     f'<div class="reading">{"".join(map(now_card, lists["reading"]))}</div></section>')
-    shelf = (f'<ul class="shelf">{"".join(map(shelf_card, lists["to-read"]))}</ul>' if lists["to-read"] else
+                     f'<ul class="rows">{"".join(map(row, lists["reading"]))}</ul></section>')
+    shelf = (f'<ul class="rows">{"".join(map(row, lists["to-read"]))}</ul>' if lists["to-read"] else
              '<p class="empty">Nothing waiting. Post a book in Discord or add one above.</p>')
     parts.append(f'<section><h2>{count_heading("to-read", lists["to-read"])}</h2>{shelf}</section>')
     folds = "".join(f'<details><summary>{count_heading(s, lists[s])}</summary>'
@@ -480,6 +476,7 @@ async def index(_):
                  '<form method="post" action="/import" enctype="multipart/form-data">'
                  '<input type="file" name="file" accept=".csv" required aria-label="Goodreads export file">'
                  '<button class="btn primary">Import</button></form></details></section>')
+    parts.append(FIND_SCRIPT)
     return web.Response(content_type="text/html", text=shell("Tsundoku", "".join(parts)))
 
 
