@@ -172,6 +172,28 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(posts[-1], ("Red Rising Saga", 7, "Red God", True))
         self.assertEqual(await t.check_series(fetch, post, today="2027-03-09"), 0)
 
+    async def test_hardcover_covers_and_audiobooks(self):
+        hits = [{"document": {"author_names": ["Der-shing Helmer"], "image": {"url": "wrong.jpg"}, "has_audiobook": False}},
+                {"document": {"author_names": ["J.M. Clarke"], "image": {"url": "mof2.jpg"}, "has_audiobook": True}}]
+        self.assertEqual(t.pick_hit(hits, "J. M. Clarke"), ("mof2.jpg", True))
+        self.assertIsNone(t.pick_hit(hits, "Someone Else"))
+
+        bare = t.add_book({**FAKE, "title": "Mark of the Fool 2"})
+        kept = t.add_book({**FAKE, "cover": "https://example.test/own.jpg"})
+        asked = []
+
+        async def find(title, author):
+            asked.append(title)
+            return ("https://example.test/hc.jpg", True) if title == "Mark of the Fool 2" else None
+        await t.enrich(find)
+        await t.enrich(find)  # each book is asked about once
+        self.assertEqual(len(asked), 2)
+        with t.db() as con:
+            got = {r["id"]: (r["cover"], r["audiobook"]) for r in con.execute("SELECT * FROM books")}
+        self.assertEqual(got[bare], ("https://example.test/hc.jpg", 1))
+        self.assertEqual(got[kept], ("https://example.test/own.jpg", 0))  # an existing cover is kept
+        self.assertIn('Mark of the Fool 2 <span class="tag">Audiobook</span>', await (await self.web.get("/")).text())
+
     async def test_api(self):
         t.add_book(FAKE)
         data = await (await self.web.get("/api/books")).json()
