@@ -62,7 +62,7 @@ cp .env.example .env   # paste the token and channel ID
 docker compose up -d --build
 ```
 
-The web page is on port 8080. The list is stored in `./data/tsundoku.db`, so back up that folder.
+The web page is on port 8095. The list is stored in `./data/tsundoku.db`, so back up that folder.
 
 The web page has no login. Keep it on your home network.
 
@@ -70,10 +70,10 @@ The web page has no login. Keep it on your home network.
 
 ```yaml
 - Tsundoku:
-    href: http://<host>:8080
+    href: http://<host>:8095
     widget:
       type: customapi
-      url: http://<host>:8080/api/books
+      url: http://<host>:8095/api/books
       mappings:
         - field: count
           label: To read
