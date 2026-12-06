@@ -3,6 +3,7 @@ import asyncio
 import html
 import os
 import sqlite3
+from urllib.parse import quote_plus
 from contextlib import contextmanager
 
 import aiohttp
@@ -41,7 +42,11 @@ def init_db():
             added TEXT NOT NULL DEFAULT (date('now')),
             archived INTEGER NOT NULL DEFAULT 0,
             msg_id INTEGER,
-            reply_id INTEGER)""")
+            reply_id INTEGER,
+            reading INTEGER NOT NULL DEFAULT 0)""")
+        cols = {r["name"] for r in con.execute("PRAGMA table_info(books)")}
+        if "reading" not in cols:  # databases made before the Reading state existed
+            con.execute("ALTER TABLE books ADD COLUMN reading INTEGER NOT NULL DEFAULT 0")
 
 
 def add_book(book, msg_id=None):
@@ -67,15 +72,27 @@ def remove_by_message(message_id):
         return row
 
 
-def toggle_archive(book_id):
-    with db() as con:
-        con.execute("UPDATE books SET archived = 1 - archived WHERE id = ?", (book_id,))
+STATES = {"to-read": (0, 0), "reading": (1, 0), "finished": (0, 1)}  # (reading, archived)
 
 
-def list_books(archived):
+def set_status(book_id, status):
+    reading, archived = STATES[status]
     with db() as con:
-        return con.execute("SELECT * FROM books WHERE archived = ? ORDER BY id DESC",
-                           (int(archived),)).fetchall()
+        con.execute("UPDATE books SET reading = ?, archived = ? WHERE id = ?",
+                    (reading, archived, book_id))
+        return con.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
+
+
+def list_books(status):
+    reading, archived = STATES[status]
+    with db() as con:
+        return con.execute("SELECT * FROM books WHERE reading = ? AND archived = ? ORDER BY id DESC",
+                           (reading, archived)).fetchall()
+
+
+def goodreads_url(b):
+    # shortcut: a Goodreads search, since Open Library rarely knows the Goodreads book ID.
+    return "https://www.goodreads.com/search?q=" + quote_plus(f"{b['title']} {b['author']}")
 
 
 # ---------- book lookup (Open Library, no key needed) ----------
@@ -169,28 +186,42 @@ input[name=q]{{width:60%}}
 <h1>Tsundoku</h1>
 <form method="post" action="/add"><label for="q">Add a book (title and author)</label><br>
 <input id="q" name="q" required autofocus> <button>Add</button></form>
-<h2>To read ({count})</h2><ul>{todo}</ul>
-<details><summary>Archived ({acount})</summary><ul>{done}</ul></details>
+<p><small>Reading and Finished also open the book on Goodreads in a new tab, so you can mark it there.</small></p>
+{reading}<h2>To read ({count})</h2><ul>{todo}</ul>
+<details><summary>Finished ({acount})</summary><ul>{done}</ul></details>
 </body></html>"""
 
 
-def book_li(b):
+BUTTONS = {"to-read": [("reading", "Reading"), ("finished", "Finished")],
+           "reading": [("finished", "Finished"), ("to-read", "Back to list")],
+           "finished": [("to-read", "Restore")]}
+
+
+def button(b, status, label):
+    # Goodreads opens in a new tab; this tab reloads to show the move.
+    extra = ' target="_blank" onsubmit="setTimeout(()=>location.reload(),300)"' if status != "to-read" else ""
+    return (f'<form method="post" action="/books/{b["id"]}/{status}"{extra}>'
+            f'<button>{label}</button></form>')
+
+
+def book_li(b, state):
     e = html.escape
     title = e(b["title"])
     if b["link"]:
         title = f'<a href="{e(b["link"])}">{title}</a>'
     cover = f'<img src="{e(b["cover"])}" alt="">' if b["cover"] else ""
-    label = "Restore" if b["archived"] else "Archive"
+    buttons = "".join(button(b, s, label) for s, label in BUTTONS[state])
     return (f'<li>{cover}<span class="t">{title}<br><small>{e(b["author"])} · added {e(b["added"])}'
-            f'</small></span><form method="post" action="/books/{b["id"]}/archive">'
-            f'<button>{label}</button></form></li>')
+            f'</small></span>{buttons}</li>')
 
 
 async def index(_):
-    todo, done = list_books(False), list_books(True)
+    lists = {s: list_books(s) for s in STATES}
+    items = {s: "".join(book_li(b, s) for b in rows) for s, rows in lists.items()}
+    reading = f'<h2>Reading now</h2><ul>{items["reading"]}</ul>' if lists["reading"] else ""
     return web.Response(content_type="text/html", text=PAGE.format(
-        count=len(todo), acount=len(done),
-        todo="".join(map(book_li, todo)), done="".join(map(book_li, done))))
+        reading=reading, count=len(lists["to-read"]), acount=len(lists["finished"]),
+        todo=items["to-read"], done=items["finished"]))
 
 
 async def add(request):
@@ -200,16 +231,18 @@ async def add(request):
     raise web.HTTPSeeOther("/")
 
 
-async def archive(request):
-    toggle_archive(int(request.match_info["id"]))
-    raise web.HTTPSeeOther("/")
+async def change_status(request):
+    status = request.match_info["status"]
+    row = set_status(int(request.match_info["id"]), status)
+    raise web.HTTPSeeOther(goodreads_url(row) if row and status != "to-read" else "/")
 
 
 async def api_books(_):
     """JSON for the Homepage dashboard's custom API widget."""
-    todo = list_books(False)
+    todo, reading = list_books("to-read"), list_books("reading")
     return web.json_response({"count": len(todo),
                               "latest": todo[0]["title"] if todo else None,
+                              "reading": reading[0]["title"] if reading else None,
                               "books": [dict(b) for b in todo]})
 
 
@@ -217,7 +250,7 @@ def make_app():
     # shortcut: no login, so keep it on the home network only; add auth before exposing it.
     app = web.Application()
     app.add_routes([web.get("/", index), web.post("/add", add),
-                    web.post(r"/books/{id:\d+}/archive", archive),
+                    web.post(r"/books/{id:\d+}/{status:to-read|reading|finished}", change_status),
                     web.get("/api/books", api_books)])
     return app
 

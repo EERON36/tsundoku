@@ -21,12 +21,12 @@ A small self-hosted "want to read" list. Post a book in a Discord channel and it
 - Author
 - Date added
 - Cover
-- Archived (yes or no)
+- Status: to read, reading or finished
 
 ## Using the list
 
 - Browse it on the web page.
-- Archive a book when you finish it.
+- Click **Reading** when you start a book and **Finished** when you're done. Both open the book on Goodreads in a new tab, so you can mark it there. Goodreads has no public API, so this can't be automatic.
 
 ## Where it runs
 
@@ -79,6 +79,8 @@ The web page has no login. Keep it on your home network.
           label: To read
         - field: latest
           label: Latest
+        - field: reading
+          label: Reading
 ```
 
 ### Tests
