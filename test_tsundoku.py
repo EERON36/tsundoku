@@ -1,4 +1,5 @@
 """Run with: python -m unittest"""
+import io
 import os
 import tempfile
 import unittest
@@ -47,15 +48,60 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(t.list_books("to-read")), 1)
         self.assertEqual((await self.web.post(f"/books/{book_id}/bogus")).status, 404)
 
-    async def test_old_database_gets_reading_column(self):
-        os.remove(t.DB_PATH)
-        with t.db() as con:
-            con.execute("CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL, author TEXT NOT NULL "
-                        "DEFAULT '', cover TEXT, link TEXT, added TEXT NOT NULL DEFAULT (date('now')), "
-                        "archived INTEGER NOT NULL DEFAULT 0, msg_id INTEGER, reply_id INTEGER)")
-            con.execute("INSERT INTO books (title) VALUES ('Old book')")
-        t.init_db()
-        self.assertEqual(t.list_books("to-read")[0]["title"], "Old book")
+    async def test_upgrade_from_older_databases(self):
+        base = ("CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL, author TEXT NOT NULL "
+                "DEFAULT '', cover TEXT, link TEXT, added TEXT NOT NULL DEFAULT (date('now')), "
+                "archived INTEGER NOT NULL DEFAULT 0, msg_id INTEGER, reply_id INTEGER")
+        for extra, rows in [("", [("Old", 0, None), ("Done", 1, None)]),
+                            (", reading INTEGER NOT NULL DEFAULT 0", [("Now", 0, 1), ("Done", 1, 0)])]:
+            os.remove(t.DB_PATH)
+            with t.db() as con:
+                con.execute(base + extra + ")")
+                for title, archived, reading in rows:
+                    if extra:
+                        con.execute("INSERT INTO books (title, archived, reading) VALUES (?, ?, ?)",
+                                    (title, archived, reading))
+                    else:
+                        con.execute("INSERT INTO books (title, archived) VALUES (?, ?)", (title, archived))
+            t.init_db()
+            t.init_db()  # running twice must be safe
+            self.assertEqual([b["title"] for b in t.list_books("finished")], ["Done"])
+            first = "Now" if extra else "Old"
+            self.assertEqual([b["title"] for b in t.list_books("reading" if extra else "to-read")], [first])
+
+    async def test_goodreads_import(self):
+        t.add_book({"title": "Empire of silence", "author": "", "cover": "keep.jpg", "link": None})
+        csv_text = (
+            "Book Id,Title,Author,ISBN13,Date Added,Exclusive Shelf\n"
+            '36454667,"Empire of Silence (The Sun Eater, #1)",Christopher Ruocchio,"=""9780756413026""",2025/10/24,to-read\n'
+            '237735252,Kiosk Kingdom (Discount Dan\'s Backroom Bargains #3),James A.  Hunter,"=""""",2026/08/08,read\n'
+            "35747076,Accelerate,Nicole Forsgren,,2026/10/15,did-not-finish\n"
+            "1,Some Book,Someone,,2026/01/01,some-custom-shelf\n"
+        )
+        self.assertEqual(t.import_goodreads(csv_text), (2, 1))
+        self.assertEqual(t.import_goodreads(csv_text), (0, 3))  # re-import adds no duplicates
+
+        empire = t.list_books("to-read")[0]
+        self.assertEqual((empire["title"], empire["series"], empire["series_no"], empire["cover"]),
+                         ("Empire of Silence", "The Sun Eater", "1", "keep.jpg"))
+        kiosk = t.list_books("finished")[0]
+        self.assertEqual((kiosk["series"], kiosk["series_no"], kiosk["author"], kiosk["added"], kiosk["cover"]),
+                         ("Discount Dan's Backroom Bargains", "3", "James A. Hunter", "2026-08-08", None))
+        self.assertEqual(t.goodreads_url(kiosk), "https://www.goodreads.com/book/show/237735252")
+        self.assertEqual(t.list_books("dnf")[0]["title"], "Accelerate")
+
+        page = await (await self.web.get("/")).text()
+        self.assertIn("Did not finish (1)", page)
+        self.assertIn("The Sun Eater #1", page)
+
+    async def test_import_upload(self):
+        csv_text = "Book Id,Title,Author,ISBN13,Date Added,Exclusive Shelf\n5,Dune,Frank Herbert,,2025/01/01,read\n"
+        r = await self.web.post("/import", data={"file": io.BytesIO(csv_text.encode())})
+        self.assertIn("Imported 1 new books", await r.text())
+        r = await self.web.post("/import", data={"file": io.BytesIO(b"name,age\nx,1\n")})
+        self.assertIn("Import failed", await r.text())
+        self.assertEqual(t.parse_title("Quiet: The Power (Penguin Great Ideas)"),
+                         ("Quiet: The Power (Penguin Great Ideas)", None, None))
 
     async def test_api(self):
         t.add_book(FAKE)
