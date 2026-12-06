@@ -129,6 +129,43 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
         t.remove_by_message(10)  # undo deletes the cached cover too
         self.assertFalse(os.path.exists(t.cover_path(real)))
 
+    async def test_series_check(self):
+        def book(title, series, no, status):
+            with t.db() as con:
+                con.execute("INSERT INTO books (title, author, series, series_no, status) VALUES (?, ?, ?, ?, ?)",
+                            (title, "Pierce Brown", series, no, status))
+        book("Red Rising", "Red Rising Saga", "1", "finished")
+        book("Light Bringer", "Red Rising Saga", "6", "finished")
+        book("Unsouled", "Cradle", "1", "to-read")  # never read from: not checked
+
+        hardcover = {"Red Rising Saga": [
+            {"author": {"name": "Someone Else"}, "book_series": [{"position": 7, "book": {"title": "Wrong"}}]},
+            {"author": {"name": "Pierce Brown"}, "book_series": [
+                {"position": 6, "book": {"title": "Light Bringer", "release_date": "2023-07-25"}},
+                {"position": 6.5, "book": {"title": "A Novella", "release_date": "2025-01-01"}},
+                {"position": 7, "book": {"title": "Red God", "release_date": "2027-03-02", "slug": "red-god"}},
+                {"position": 7, "book": {"title": "Red God", "release_date": None}},
+                {"position": 8, "book": {"title": "Red Rising Box Set", "release_date": "2026-01-01"}},
+            ]}]}
+        asked, posts = [], []
+
+        async def fetch(name):
+            asked.append(name)
+            return hardcover.get(name, [])
+
+        async def post(series, author, b):
+            posts.append((series, b["position"], b["title"], b["released"]))
+            return 1000 + len(posts)
+
+        self.assertEqual(await t.check_series(fetch, post, today="2026-12-06"), 1)
+        self.assertEqual(asked, ["Red Rising Saga"])
+        self.assertEqual(posts, [("Red Rising Saga", 7, "Red God", False)])
+
+        self.assertEqual(await t.check_series(fetch, post, today="2026-12-13"), 0)  # no repeat
+        self.assertEqual(await t.check_series(fetch, post, today="2027-03-02"), 1)  # out now: one more post
+        self.assertEqual(posts[-1], ("Red Rising Saga", 7, "Red God", True))
+        self.assertEqual(await t.check_series(fetch, post, today="2027-03-09"), 0)
+
     async def test_api(self):
         t.add_book(FAKE)
         data = await (await self.web.get("/api/books")).json()
