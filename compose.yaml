@@ -1,0 +1,10 @@
+services:
+  tsundoku:
+    build: .
+    container_name: tsundoku
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data
