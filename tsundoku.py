@@ -338,21 +338,23 @@ background:linear-gradient(160deg,hsl(var(--h) 42% 34%),hsl(var(--h) 46% 24%));o
 .made b{font-size:1rem;line-height:1.2;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
 .made small{font-size:.7rem;opacity:.9}
 .empty{color:var(--muted);font-size:1.05rem;margin:0}
-details{border-top:1px solid var(--line)}
-details:last-of-type{border-bottom:1px solid var(--line)}
-section.folds{margin-top:3.5rem}
-.find{margin-top:2rem;max-width:24rem}
+.bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:1rem 2rem;margin-top:3rem;margin-bottom:1rem}
+.tabs{display:flex;gap:.25rem;padding:.3rem;border-radius:14px;background:var(--tint);overflow-x:auto;max-width:100%}
+[role="tab"]{font:inherit;font-size:.95rem;font-weight:600;white-space:nowrap;min-height:2.6rem;padding:.5rem 1.1rem;border:0;
+border-radius:10px;background:transparent;color:var(--muted);cursor:pointer;display:flex;align-items:baseline;gap:.4rem;
+transition:background-color .25s var(--ease),color .25s var(--ease)}
+[role="tab"]:hover{color:var(--text)}
+[role="tab"][aria-selected="true"]{background:var(--raised);color:var(--text);box-shadow:0 1px 4px rgba(0,0,0,.12)}
+[role="tab"] .count{font-weight:500}
+.find{flex:0 1 20rem}
+.panel{margin-top:.5rem}
+.panel-title{display:none}
+.searching .panel-title{display:flex;margin-top:2rem}
+.searching .tabs{opacity:.55}
+.import{padding:1rem .5rem}
 .find input{width:100%;font:inherit;min-height:3rem;padding:.7rem 1.1rem;border-radius:12px;border:1px solid var(--line);background:var(--raised);color:var(--text)}
 .find input::placeholder{color:var(--muted);opacity:1}
-summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:.9rem;min-height:3.5rem;padding:1rem 0;
-font-size:1.4rem;font-weight:600;letter-spacing:-.015em}
-summary::-webkit-details-marker{display:none}
-summary::before{content:"";flex:none;width:.55rem;height:.55rem;margin:0 .2rem;border-right:3px solid var(--muted);
-border-bottom:3px solid var(--muted);transform:rotate(-45deg);transition:transform .3s var(--ease)}
-details[open] summary::before{transform:rotate(45deg)}
-summary:hover{color:var(--accent)}
 .rows{list-style:none;padding:0;margin:0}
-details .rows{margin-bottom:1.5rem}
 .row{display:grid;grid-template-columns:2.6rem 1fr auto;gap:1.25rem;align-items:center;padding:.75rem .5rem;border-radius:10px}
 .row:hover{background:var(--tint)}
 .row+.row{box-shadow:0 -1px 0 var(--line)}
@@ -360,7 +362,6 @@ details .rows{margin-bottom:1.5rem}
 .row .made{padding:0}
 .row .made *{display:none}
 .row h3{font-size:1rem;line-height:1.3}
-.import{padding-bottom:1.5rem}
 .import p{color:var(--muted);max-width:44rem;margin:0 0 1.25rem}
 .import form{display:flex;flex-wrap:wrap;gap:1rem;align-items:center}
 .import input{font:inherit;font-size:.9rem;color:var(--muted)}
@@ -375,8 +376,11 @@ h1{font-size:2.2rem}
 .add{flex-basis:100%}
 section{margin-top:3rem}
 .row{grid-template-columns:2.4rem 1fr;gap:1rem;padding:.75rem .25rem}
-.find{max-width:none}
 .row .actions{grid-column:2}
+.panel{margin-top:.5rem}
+.find{flex:1 1 100%}
+.tabs{display:grid;grid-template-columns:1fr 1fr;width:100%}
+[role="tab"]{justify-content:center}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 """
@@ -429,21 +433,53 @@ def row(b):
     return f'<li class="row">{cover(b)}<div>{heading(b)}</div>{buttons(b)}</li>'
 
 
-# Filters rows by title, author or series as you type, opening folded lists that have matches.
-FIND_SCRIPT = """<script>
+# Tabs switch the lists (the chosen tab survives reloads via the URL hash). Typing in Find a book
+# searches every list at once, showing each list that has matches under its own heading.
+PAGE_SCRIPT = """<script>
+const tabs = [...document.querySelectorAll('[role="tab"]')];
 const find = document.getElementById("find");
-find.addEventListener("input", () => {
-  const q = find.value.trim().toLowerCase();
-  for (const r of document.querySelectorAll(".row")) r.hidden = !r.children[1].textContent.toLowerCase().includes(q);
-  for (const d of document.querySelectorAll("details:not(.import)")) {
-    if (q) d.open = [...d.querySelectorAll(".row")].some(r => !r.hidden);
+let current = "to-read";
+function show(id) {
+  current = id;
+  for (const t of tabs) {
+    const on = t.dataset.tab === id;
+    t.setAttribute("aria-selected", on);
+    t.tabIndex = on ? 0 : -1;
+    document.getElementById("panel-" + t.dataset.tab).hidden = !on;
   }
+}
+tabs.forEach((t, i) => {
+  t.addEventListener("click", () => {
+    find.value = ""; search();
+    show(t.dataset.tab); history.replaceState(null, "", "#" + t.dataset.tab);
+  });
+  t.addEventListener("keydown", e => {
+    const step = {ArrowRight: 1, ArrowLeft: -1}[e.key];
+    if (step) { const next = tabs[(i + step + tabs.length) % tabs.length]; next.focus(); next.click(); }
+  });
 });
+function search() {
+  const q = find.value.trim().toLowerCase();
+  document.body.classList.toggle("searching", !!q);
+  for (const r of document.querySelectorAll(".row")) r.hidden = !r.children[1].textContent.toLowerCase().includes(q);
+  if (!q) return show(current);
+  for (const p of document.querySelectorAll(".panel")) {
+    p.hidden = p.id === "panel-import" || ![...p.querySelectorAll(".row")].some(r => !r.hidden);
+  }
+}
+find.addEventListener("input", search);
+const start = location.hash.slice(1);
+show(tabs.some(t => t.dataset.tab === start) ? start : "to-read");
 </script>"""
 
 
 def count_heading(status, rows):
     return f'{TITLES[status]} <span class="count">{len(rows)}</span>'
+
+
+def panel(key, label, body):
+    return (f'<section class="panel" id="panel-{key}" role="tabpanel" aria-labelledby="tab-{key}">'
+            f'<h2 class="panel-title">{label}</h2>{body}</section>')
 
 
 async def index(_):
@@ -457,26 +493,34 @@ async def index(_):
         '<button class="btn primary">Add</button></form></header>'
         '<p class="note">Start reading, Finished and Did not finish also open the book on Goodreads '
         'in a new tab, so you can mark it there.</p>'
-        '<div class="find"><input type="search" id="find" placeholder="Find a book" aria-label="Find a book" '
-        'autocomplete="off"></div>'
     ]
     if lists["reading"]:
-        parts.append(f'<section><h2>{count_heading("reading", lists["reading"])}</h2>'
+        parts.append(f'<section class="now"><h2>{count_heading("reading", lists["reading"])}</h2>'
                      f'<ul class="rows">{"".join(map(row, lists["reading"]))}</ul></section>')
-    shelf = (f'<ul class="rows">{"".join(map(row, lists["to-read"]))}</ul>' if lists["to-read"] else
-             '<p class="empty">Nothing waiting. Post a book in Discord or add one above.</p>')
-    parts.append(f'<section><h2>{count_heading("to-read", lists["to-read"])}</h2>{shelf}</section>')
-    folds = "".join(f'<details><summary>{count_heading(s, lists[s])}</summary>'
-                    f'<ul class="rows">{"".join(map(row, lists[s]))}</ul></details>'
-                    for s in ("finished", "dnf") if lists[s])
-    parts.append(f'<section class="folds">{folds}'
-                 '<details class="import"><summary>Import from Goodreads</summary>'
-                 '<p>On Goodreads, open My Books, then Import and export, then Export Library. Choose that file '
-                 'here. Goodreads wins: books already in your list take its shelf.</p>'
+
+    def rows_or(status, empty):
+        rows = lists[status]
+        return f'<ul class="rows">{"".join(map(row, rows))}</ul>' if rows else f'<p class="empty">{empty}</p>'
+
+    tab_list = [("to-read", count_heading("to-read", lists["to-read"]),
+                 rows_or("to-read", "Nothing waiting. Post a book in Discord or add one above.")),
+                ("finished", count_heading("finished", lists["finished"]),
+                 rows_or("finished", "No finished books yet.")),
+                ("dnf", count_heading("dnf", lists["dnf"]),
+                 rows_or("dnf", "No books set aside.")),
+                ("import", "Import",
+                 '<div class="import"><p>On Goodreads, open My Books, then Import and export, then Export '
+                 'Library. Choose that file here. Goodreads wins: books already in your list take its shelf.</p>'
                  '<form method="post" action="/import" enctype="multipart/form-data">'
                  '<input type="file" name="file" accept=".csv" required aria-label="Goodreads export file">'
-                 '<button class="btn primary">Import</button></form></details></section>')
-    parts.append(FIND_SCRIPT)
+                 '<button class="btn primary">Import</button></form></div>')]
+    tabs = "".join(f'<button type="button" role="tab" id="tab-{k}" data-tab="{k}" aria-controls="panel-{k}">'
+                   f'{label}</button>' for k, label, _ in tab_list)
+    parts.append('<div class="bar"><div class="tabs" role="tablist" aria-label="Lists">' + tabs + '</div>'
+                 '<div class="find"><input type="search" id="find" placeholder="Find a book" '
+                 'aria-label="Find a book" autocomplete="off"></div></div>')
+    parts.append("".join(panel(k, label, body) for k, label, body in tab_list))
+    parts.append(PAGE_SCRIPT)
     return web.Response(content_type="text/html", text=shell("Tsundoku", "".join(parts)))
 
 

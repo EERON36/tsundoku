@@ -18,10 +18,10 @@ Pinned by the owner: Apple's design philosophy (calm, clear hierarchy, quiet chr
 
 ## Components
 - Buttons: about 44px tall, 12px radius. Primary is filled accent; secondary is accent text on a light accent tint.
-- Find a book: a search box that filters every list as you type and opens folded lists with matches.
-- Finished and Did not finish fold away under a disclosure row with a drawn chevron.
+- Tabs, as an Apple-style segmented control: To read, Finished, Did not finish, Import. The chosen tab stays after a reload. Two by two on phones.
+- Find a book: sits beside the tabs and searches every list at once, showing each list with matches under its own heading.
 - Focus: 3px accent ring with offset on every control.
 
 ## Layout
-- Content width up to 1200px. Reading now, then To read, then the folded lists and the Goodreads import.
+- Content width up to 1200px. Reading now stays on top; the tabs and Find a book sit below it.
 - On phones the actions drop below the title, still left-aligned with it.
