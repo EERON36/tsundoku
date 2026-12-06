@@ -31,7 +31,7 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(t, "lookup", fake_lookup):
             await self.web.post("/add", data={"q": "dune herbert"})
         page = await (await self.web.get("/")).text()
-        self.assertIn("To read (1)", page)
+        self.assertIn('To read <span class="count">1</span>', page)
         self.assertIn("Dune &lt;script&gt;", page)  # escaped
         self.assertNotIn("<script>", page)
 
@@ -41,7 +41,7 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(r.headers["Location"].startswith("https://www.goodreads.com/search?q=Dune"))
             self.assertEqual([b["id"] for b in t.list_books(status)], [book_id])
             self.assertEqual(t.list_books("to-read"), [])
-        self.assertIn("Finished (1)", await (await self.web.get("/")).text())
+        self.assertIn('Finished <span class="count">1</span>', await (await self.web.get("/")).text())
 
         r = await self.web.post(f"/books/{book_id}/to-read", allow_redirects=False)
         self.assertEqual(r.headers["Location"], "/")
@@ -91,7 +91,7 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(t.list_books("dnf")[0]["title"], "Accelerate")
 
         page = await (await self.web.get("/")).text()
-        self.assertIn("Did not finish (1)", page)
+        self.assertIn('Did not finish <span class="count">1</span>', page)
         self.assertIn("The Sun Eater #1", page)
 
     async def test_import_upload(self):

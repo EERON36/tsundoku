@@ -6,6 +6,7 @@ import io
 import os
 import re
 import sqlite3
+import zlib
 from urllib.parse import quote_plus
 from contextlib import contextmanager
 
@@ -291,70 +292,195 @@ async def on_raw_reaction_add(payload):
 
 # ---------- web page ----------
 
-PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Tsundoku</title>
-<style>
-body{{font:18px/1.5 system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem}}
-li{{display:flex;gap:1rem;align-items:center;margin:.75rem 0}}
-ul{{list-style:none;padding:0}} img{{width:48px;border-radius:4px}}
-.t{{flex:1}} small{{color:#555}} input,button{{font:inherit;padding:.4rem .7rem}}
-input[name=q]{{width:60%}} summary{{font-size:1.3rem;font-weight:bold;margin:1rem 0}}
-</style></head><body>
-<h1>Tsundoku</h1>
-<form method="post" action="/add"><label for="q">Add a book (title and author)</label><br>
-<input id="q" name="q" required autofocus> <button>Add</button></form>
-<p><small>Reading, Finished and Did not finish also open the book on Goodreads in a new tab,
-so you can mark it there.</small></p>
-{sections}
-<details><summary>Import from Goodreads</summary>
-<form method="post" action="/import" enctype="multipart/form-data">
-<p>On Goodreads, go to My Books, then Import and export, then Export Library. Choose that file here.
-Goodreads wins: books already here get its shelf.</p>
-<input type="file" name="file" accept=".csv" required aria-label="Goodreads export file">
-<button>Import</button></form></details>
-</body></html>"""
+CSS = """
+:root{color-scheme:light dark;--bg:#fbfbfd;--raised:#fff;--text:#1d1d1f;--muted:#5f5f66;--accent:#0066cc;
+--on-accent:#fff;--tint:rgba(0,102,204,.1);--tint-hover:rgba(0,102,204,.17);--line:rgba(0,0,0,.1);
+--shadow:0 6px 18px rgba(0,0,0,.13),0 1px 3px rgba(0,0,0,.08);--lift:0 16px 34px rgba(0,0,0,.2),0 2px 6px rgba(0,0,0,.08);
+--ease:cubic-bezier(.16,1,.3,1)}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--raised:#1c1c1e;--text:#f5f5f7;--muted:#a1a1a6;--accent:#4da3ff;
+--on-accent:#00172e;--tint:rgba(77,163,255,.16);--tint-hover:rgba(77,163,255,.26);--line:rgba(255,255,255,.14);
+--shadow:0 6px 18px rgba(0,0,0,.55);--lift:0 16px 34px rgba(0,0,0,.7)}}
+*{box-sizing:border-box}
+html{font-size:20px;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);line-height:1.45;-webkit-font-smoothing:antialiased;
+font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+::selection{background:var(--accent);color:var(--on-accent)}
+a{color:inherit;text-decoration:none}
+a:hover{color:var(--accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.2em}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:8px}
+main{max-width:1200px;margin:0 auto;padding:3.5rem 2.5rem 5rem}
+header{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:1.75rem 3rem}
+h1{font-size:2.75rem;line-height:1.05;letter-spacing:-.025em;margin:0}
+.summary{color:var(--muted);margin:.6rem 0 0;font-size:1.05rem}
+.add{display:flex;gap:.75rem;flex:1 1 24rem;max-width:34rem}
+.add input{flex:1;min-width:0;font:inherit;min-height:3rem;padding:.7rem 1.1rem;border-radius:12px;
+border:1px solid var(--line);background:var(--raised);color:var(--text)}
+.add input::placeholder{color:var(--muted);opacity:1}
+.note{color:var(--muted);font-size:.9rem;margin:1.5rem 0 0;max-width:44rem}
+.btn{font:inherit;font-size:.9rem;font-weight:600;line-height:1.2;min-height:2.6rem;padding:.6rem 1.05rem;
+border-radius:12px;border:0;cursor:pointer;background:var(--tint);color:var(--accent);
+display:inline-flex;align-items:center;justify-content:center;transition:background-color .2s,transform .2s var(--ease)}
+.btn:hover{background:var(--tint-hover);text-decoration:none;color:var(--accent)}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:var(--accent);color:var(--on-accent)}
+.btn.primary:hover{background:color-mix(in srgb,var(--accent) 86%,#000);color:var(--on-accent)}
+.add .btn{min-height:3rem;font-size:1rem;padding:.6rem 1.4rem}
+form{margin:0}
+section{margin-top:4rem}
+h2{font-size:1.75rem;line-height:1.2;letter-spacing:-.02em;margin:0 0 1.75rem;display:flex;align-items:baseline;gap:.6rem}
+.count{color:var(--muted);font-weight:500}
+h3{margin:0;letter-spacing:-.01em}
+.meta{color:var(--muted);margin:.2rem 0 0;font-size:.85rem}
+.actions{display:flex;flex-wrap:wrap;gap:.6rem}
+.cover{display:block;width:100%;height:auto;aspect-ratio:2/3;object-fit:cover;border-radius:8px;box-shadow:var(--shadow);background:var(--raised)}
+.made{display:flex;flex-direction:column;justify-content:space-between;padding:.9rem;color:#fff;
+background:linear-gradient(160deg,hsl(var(--h) 42% 34%),hsl(var(--h) 46% 24%));overflow:hidden}
+.made b{font-size:1rem;line-height:1.2;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+.made small{font-size:.7rem;opacity:.9}
+.reading{display:grid;grid-template-columns:repeat(auto-fill,minmax(24rem,1fr));gap:1.75rem}
+.now{display:grid;grid-template-columns:7.5rem 1fr;gap:1.5rem;align-items:center;background:var(--raised);
+border-radius:16px;padding:1.5rem;box-shadow:var(--shadow)}
+.now h3{font-size:1.35rem;line-height:1.25}
+.now .meta{font-size:.95rem}
+.now .actions{margin-top:1.25rem}
+.shelf{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(11rem,1fr));gap:2.75rem 2rem}
+.book .cover{transition:transform .45s var(--ease),box-shadow .45s var(--ease)}
+.book:hover .cover,.book:focus-within .cover{transform:translateY(-6px);box-shadow:var(--lift)}
+.book h3{font-size:1rem;line-height:1.3;margin-top:1rem}
+.book{display:flex;flex-direction:column}
+.book .actions{margin-top:auto;padding-top:.9rem}
+.book form{flex:1 1 100%}
+.book .btn{width:100%}
+.empty{color:var(--muted);font-size:1.05rem;margin:0}
+details{border-top:1px solid var(--line)}
+details:last-of-type{border-bottom:1px solid var(--line)}
+section.folds{margin-top:4.5rem}
+summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:.9rem;min-height:3.5rem;padding:1rem 0;
+font-size:1.4rem;font-weight:600;letter-spacing:-.015em}
+summary::-webkit-details-marker{display:none}
+summary::before{content:"";flex:none;width:.55rem;height:.55rem;margin:0 .2rem;border-right:3px solid var(--muted);
+border-bottom:3px solid var(--muted);transform:rotate(-45deg);transition:transform .3s var(--ease)}
+details[open] summary::before{transform:rotate(45deg)}
+summary:hover{color:var(--accent)}
+.rows{list-style:none;padding:0;margin:0 0 2rem}
+.row{display:grid;grid-template-columns:3rem 1fr auto;gap:1.25rem;align-items:center;padding:.8rem 0}
+.row+.row{border-top:1px solid var(--line)}
+.row .cover{border-radius:5px;box-shadow:none}
+.row .made{padding:0}
+.row .made *{display:none}
+.row h3{font-size:1rem;line-height:1.3}
+.import{padding-bottom:1.5rem}
+.import p{color:var(--muted);max-width:44rem;margin:0 0 1.25rem}
+.import form{display:flex;flex-wrap:wrap;gap:1rem;align-items:center}
+.import input{font:inherit;font-size:.9rem;color:var(--muted)}
+.import input::file-selector-button{font:inherit;font-weight:600;min-height:2.6rem;padding:.6rem 1.05rem;margin-right:1rem;
+border:0;border-radius:12px;background:var(--tint);color:var(--accent);cursor:pointer}
+.message{max-width:40rem;margin:6rem auto 0}
+.message p{font-size:1.25rem;margin:0 0 2rem}
+@media (max-width:700px){
+html{font-size:18px}
+main{padding:2rem 1.25rem 4rem}
+h1{font-size:2.2rem}
+.add{flex-basis:100%}
+section{margin-top:3rem}
+.reading{grid-template-columns:1fr}
+.now{grid-template-columns:6.5rem 1fr;gap:1.25rem;padding:1.25rem}
+.shelf{grid-template-columns:repeat(2,minmax(0,1fr));gap:2.25rem 1.25rem}
+.row{grid-template-columns:2.6rem 1fr}
+.row .actions{grid-column:2}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+"""
+
+
+def shell(title, body):
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            f'<title>{html.escape(title)}</title><style>{CSS}</style></head><body><main>{body}</main></body></html>')
+
 
 TITLES = {"reading": "Reading now", "to-read": "To read", "finished": "Finished", "dnf": "Did not finish"}
-BUTTONS = {"to-read": [("reading", "Reading"), ("finished", "Finished")],
+BUTTONS = {"to-read": [("reading", "Start reading"), ("finished", "Finished")],
            "reading": [("finished", "Finished"), ("dnf", "Did not finish"), ("to-read", "Back to list")],
            "finished": [("to-read", "Restore")],
            "dnf": [("to-read", "Restore")]}
 
 
-def button(b, status, label):
-    # Goodreads opens in a new tab; this tab reloads to show the move.
-    extra = ' target="_blank" onsubmit="setTimeout(()=>location.reload(),300)"' if status != "to-read" else ""
-    return (f'<form method="post" action="/books/{b["id"]}/{status}"{extra}>'
-            f'<button>{label}</button></form>')
+def buttons(b):
+    out = []
+    for i, (status, label) in enumerate(BUTTONS[b["status"]]):
+        # Goodreads opens in a new tab; this tab reloads to show the move.
+        extra = ' target="_blank" onsubmit="setTimeout(()=>location.reload(),300)"' if status != "to-read" else ""
+        kind = "btn primary" if i == 0 and status != "to-read" else "btn"
+        out.append(f'<form method="post" action="/books/{b["id"]}/{status}"{extra}>'
+                   f'<button class="{kind}" aria-label="{html.escape(label)}: {html.escape(b["title"])}">'
+                   f'{label}</button></form>')
+    return f'<div class="actions">{"".join(out)}</div>'
 
 
-def book_li(b):
+def cover(b):
     e = html.escape
-    title = e(b["title"])
-    link = b["link"] or (goodreads_url(b) if b["goodreads_id"] else None)
-    if link:
-        title = f'<a href="{e(link)}">{title}</a>'
     src = f"/covers/{b['id']}.jpg" if os.path.exists(cover_path(b["id"])) else b["cover"]
-    cover = f'<img src="{e(src)}" alt="" loading="lazy">' if src else ""
+    if src:
+        return f'<img class="cover" src="{e(src)}" alt="" loading="lazy" width="400" height="600">'
+    hue = zlib.crc32(b["title"].encode()) % 360  # same title, same colour, every time
+    return (f'<div class="cover made" style="--h:{hue}" aria-hidden="true">'
+            f'<b>{e(b["title"])}</b><small>{e(b["author"])}</small></div>')
+
+
+def heading(b):
+    e = html.escape
+    link = b["link"] or (goodreads_url(b) if b["goodreads_id"] else None)
+    title = f'<a href="{e(link)}">{e(b["title"])}</a>' if link else e(b["title"])
     series = f' · {e(b["series"])} #{e(b["series_no"])}' if b["series"] else ""
-    buttons = "".join(button(b, s, label) for s, label in BUTTONS[b["status"]])
-    return (f'<li>{cover}<span class="t">{title}<br><small>{e(b["author"])}{series} · added '
-            f'{e(b["added"])}</small></span>{buttons}</li>')
+    return f'<h3>{title}</h3><p class="meta">{e(b["author"])}{series}</p>'
 
 
-def section(status, rows):
-    heading = f"{TITLES[status]} ({len(rows)})"
-    items = f'<ul>{"".join(map(book_li, rows))}</ul>'
-    if status == "reading":
-        return f"<h2>{heading}</h2>{items}" if rows else ""
-    if status == "to-read":
-        return f"<h2>{heading}</h2>{items}"
-    return f"<details><summary>{heading}</summary>{items}</details>"
+def now_card(b):
+    return f'<article class="now">{cover(b)}<div>{heading(b)}{buttons(b)}</div></article>'
+
+
+def shelf_card(b):
+    return f'<li class="book">{cover(b)}{heading(b)}{buttons(b)}</li>'
+
+
+def row(b):
+    return f'<li class="row">{cover(b)}<div>{heading(b)}</div>{buttons(b)}</li>'
+
+
+def count_heading(status, rows):
+    return f'{TITLES[status]} <span class="count">{len(rows)}</span>'
 
 
 async def index(_):
-    sections = "".join(section(s, list_books(s)) for s in STATUSES)
-    return web.Response(content_type="text/html", text=PAGE.format(sections=sections))
+    lists = {s: list_books(s) for s in STATUSES}
+    parts = [
+        '<header><div><h1>Tsundoku</h1>'
+        f'<p class="summary">{len(lists["to-read"])} to read · {len(lists["reading"])} reading · '
+        f'{len(lists["finished"])} finished</p></div>'
+        '<form class="add" method="post" action="/add">'
+        '<input name="q" required placeholder="Title and author" aria-label="Add a book: title and author">'
+        '<button class="btn primary">Add</button></form></header>'
+        '<p class="note">Start reading, Finished and Did not finish also open the book on Goodreads '
+        'in a new tab, so you can mark it there.</p>'
+    ]
+    if lists["reading"]:
+        parts.append(f'<section><h2>{count_heading("reading", lists["reading"])}</h2>'
+                     f'<div class="reading">{"".join(map(now_card, lists["reading"]))}</div></section>')
+    shelf = (f'<ul class="shelf">{"".join(map(shelf_card, lists["to-read"]))}</ul>' if lists["to-read"] else
+             '<p class="empty">Nothing waiting. Post a book in Discord or add one above.</p>')
+    parts.append(f'<section><h2>{count_heading("to-read", lists["to-read"])}</h2>{shelf}</section>')
+    folds = "".join(f'<details><summary>{count_heading(s, lists[s])}</summary>'
+                    f'<ul class="rows">{"".join(map(row, lists[s]))}</ul></details>'
+                    for s in ("finished", "dnf") if lists[s])
+    parts.append(f'<section class="folds">{folds}'
+                 '<details class="import"><summary>Import from Goodreads</summary>'
+                 '<p>On Goodreads, open My Books, then Import and export, then Export Library. Choose that file '
+                 'here. Goodreads wins: books already in your list take its shelf.</p>'
+                 '<form method="post" action="/import" enctype="multipart/form-data">'
+                 '<input type="file" name="file" accept=".csv" required aria-label="Goodreads export file">'
+                 '<button class="btn primary">Import</button></form></details></section>')
+    return web.Response(content_type="text/html", text=shell("Tsundoku", "".join(parts)))
 
 
 async def add(request):
@@ -367,8 +493,8 @@ async def add(request):
 
 async def change_status(request):
     status = request.match_info["status"]
-    row = set_status(int(request.match_info["id"]), status)
-    raise web.HTTPSeeOther(goodreads_url(row) if row and status != "to-read" else "/")
+    row_ = set_status(int(request.match_info["id"]), status)
+    raise web.HTTPSeeOther(goodreads_url(row_) if row_ and status != "to-read" else "/")
 
 
 async def import_page(request):
@@ -377,14 +503,14 @@ async def import_page(request):
         if not hasattr(f, "file"):
             raise ValueError("No file was chosen.")
         added, updated = import_goodreads(f.file.read().decode("utf-8-sig"))
-        msg = f"Imported {added} new books and updated {updated}. Covers will load over the next few minutes."
+        title, msg = "Import done", (f"Imported {added} new books and updated {updated}. "
+                                     "Covers will load over the next few minutes.")
         start_caching()
     except (ValueError, KeyError, UnicodeDecodeError) as err:
-        msg = f"Import failed: {err}"
-    return web.Response(content_type="text/html", text=(
-        f'<!doctype html><html lang="en"><meta charset="utf-8"><title>Tsundoku import</title>'
-        f'<body style="font:18px system-ui;margin:2rem"><p>{html.escape(msg)}</p>'
-        f'<p><a href="/">Back to the list</a></p></body></html>'))
+        title, msg = "Import failed", f"Import failed: {err}"
+    return web.Response(content_type="text/html", text=shell(f"Tsundoku: {title}", (
+        f'<div class="message"><h1>{title}</h1><p class="summary">{html.escape(msg)}</p><br>'
+        '<a class="btn primary" href="/">Back to your list</a></div>')))
 
 
 async def api_books(_):
