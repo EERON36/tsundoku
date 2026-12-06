@@ -44,6 +44,50 @@ One Docker container. It starts on an always-on Docker host, then moves to a Pro
 - ❌ reaction to undo
 - Web page to view, add and archive
 
+## Setup
+
+### 1. Make the Discord bot
+
+1. In the Discord Developer Portal, create an application, then open **Bot** and copy the token.
+2. On the same page, turn on **Message Content Intent**.
+3. Under **OAuth2 > URL Generator**, tick `bot`, then the permissions View Channels, Send Messages, Embed Links, Add Reactions and Read Message History. Open the link and add the bot to your server.
+4. Create a `#reading` channel. Turn on Developer Mode in Discord, right-click the channel and copy its ID.
+
+### 2. Run it
+
+```sh
+git clone https://github.com/EERON36/tsundoku.git
+cd tsundoku
+cp .env.example .env   # paste the token and channel ID
+docker compose up -d --build
+```
+
+The web page is on port 8095. The list is stored in `./data/tsundoku.db`, so back up that folder.
+
+The web page has no login. Keep it on your home network.
+
+### Homepage dashboard (optional)
+
+```yaml
+- Tsundoku:
+    href: http://<host>:8095
+    widget:
+      type: customapi
+      url: http://<host>:8095/api/books
+      mappings:
+        - field: count
+          label: To read
+        - field: latest
+          label: Latest
+```
+
+### Tests
+
+```sh
+pip install -r requirements.txt
+python -m unittest
+```
+
 ## Version 2
 
 - Import the Goodreads export file (titles include the series name and number).
