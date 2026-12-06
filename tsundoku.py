@@ -1,11 +1,13 @@
 """Tsundoku: a want-to-read list fed from a Discord channel, with a small web page."""
 import asyncio
 import csv
+import datetime
 import html
 import io
 import os
 import re
 import sqlite3
+import time
 import zlib
 from urllib.parse import quote_plus
 from contextlib import contextmanager
@@ -58,6 +60,11 @@ def init_db():
         for name, kind in COLUMNS.items():
             if name not in cols:
                 con.execute(f"ALTER TABLE books ADD COLUMN {name} {kind}")
+        con.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        con.execute("""CREATE TABLE IF NOT EXISTS alerts (
+            series TEXT NOT NULL, position INTEGER NOT NULL, title TEXT NOT NULL, author TEXT NOT NULL DEFAULT '',
+            released INTEGER NOT NULL DEFAULT 0, msg_id INTEGER, added INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (series, position))""")
         if "archived" in cols:  # move the old archived/reading flags into status
             reading = "WHEN reading = 1 THEN 'reading'" if "reading" in cols else ""
             con.execute(f"UPDATE books SET status = CASE WHEN archived = 1 THEN 'finished' "
@@ -252,7 +259,11 @@ client = discord.Client(intents=intents)
 
 @client.event
 async def on_ready():
+    global series_task_started
     print(f"Discord: logged in as {client.user}, watching channel {CHANNEL_ID}")
+    if HARDCOVER_TOKEN and not series_task_started:  # on_ready also fires after reconnects
+        series_task_started = True
+        asyncio.get_running_loop().create_task(weekly_series_check())
 
 
 @client.event
@@ -281,13 +292,164 @@ async def on_message(msg):
 
 @client.event
 async def on_raw_reaction_add(payload):
-    if payload.user_id == client.user.id or str(payload.emoji) != UNDO:
+    if payload.user_id == client.user.id:
+        return
+    if str(payload.emoji) == ADD:
+        return await add_from_alert(payload)
+    if str(payload.emoji) != UNDO:
         return
     row = remove_by_message(payload.message_id)
     if row and row["reply_id"]:
         channel = client.get_channel(payload.channel_id)
         await channel.get_partial_message(row["reply_id"]).edit(
             content=f"Removed: {row['title']}", embed=None)
+
+
+# ---------- weekly series check (Hardcover) ----------
+# Once a week, for each series with a finished or current book, ask Hardcover for books past the highest
+# number on the list and post the next one to the reading channel once (and again when an announced one is out).
+
+HARDCOVER_TOKEN = os.environ.get("HARDCOVER_TOKEN", "").strip().removeprefix("Bearer ").strip()
+ADD = "➕"
+WEEK = 7 * 24 * 3600
+SKIP_WORDS = ("box set", "boxed set", "boxset", "collection", "omnibus", "books 1", "deluxe", "bundle", "trilogy set")
+SERIES_QUERY = """query ($name: String!) {
+  series(where: {name: {_eq: $name}}, limit: 5) {
+    name
+    author { name }
+    book_series(where: {position: {_is_null: false}, compilation: {_eq: false}}, order_by: {position: asc}) {
+      position
+      featured
+      book { title release_date slug }
+    }
+  }
+}"""
+series_task_started = False
+
+
+def series_to_check():
+    """[(series, author, highest number on the list, titles on the list)] for series you have read from."""
+    groups = {}
+    with db() as con:
+        for b in con.execute("SELECT series, series_no, author, title, status FROM books WHERE series IS NOT NULL"):
+            g = groups.setdefault(b["series"], {"author": b["author"], "top": 0.0, "titles": set(), "read": False})
+            try:
+                g["top"] = max(g["top"], float(b["series_no"]))
+            except (TypeError, ValueError):
+                pass
+            g["titles"].add(b["title"].lower())
+            g["read"] |= b["status"] in ("finished", "reading")
+    return [(name, g["author"], g["top"], g["titles"]) for name, g in sorted(groups.items()) if g["read"]]
+
+
+def surname(name):
+    return (name or "").split()[-1].lower() if (name or "").split() else ""
+
+
+def pick_series(candidates, author):
+    """The Hardcover series by the same author (series names are not unique)."""
+    same = [c for c in candidates if surname((c.get("author") or {}).get("name")) == surname(author)]
+    return same[0] if same else (candidates[0] if len(candidates) == 1 else None)
+
+
+def next_book(found, top, titles, today):
+    """The next whole-numbered book after `top` that isn't on the list, or None until it has a release date.
+    Hardcover lists every edition and translation at a number; its main one is marked featured."""
+    best = None
+    for bs in found.get("book_series") or []:
+        book = bs.get("book") or {}
+        title = (book.get("title") or "").strip()
+        try:
+            pos = float(bs["position"])
+        except (TypeError, ValueError):
+            continue
+        if pos <= top or pos != int(pos) or not title or title.lower() in titles:
+            continue
+        if any(w in title.lower() for w in SKIP_WORDS):
+            continue
+        rank = (pos, not bs.get("featured"), not book.get("release_date"))
+        if best is None or rank < best[0]:
+            best = (rank, {"position": int(pos), "title": title, "date": book.get("release_date"),
+                           "slug": book.get("slug")})
+    if not best or not best[1]["date"]:
+        return None
+    return {**best[1], "released": best[1]["date"] <= today}
+
+
+async def hardcover_series(session, name):
+    async with session.post("https://api.hardcover.app/v1/graphql",
+                            json={"query": SERIES_QUERY, "variables": {"name": name}},
+                            headers={"authorization": f"Bearer {HARDCOVER_TOKEN}"}) as r:
+        data = await r.json()
+    if "errors" in data or "data" not in data:
+        raise RuntimeError(f"Hardcover: {data.get('errors') or data}")
+    return data["data"]["series"]
+
+
+async def check_series(fetch, post, today=None):
+    """Find new series books and post the ones not announced yet. Returns how many were posted."""
+    today = today or datetime.date.today().isoformat()
+    posted = 0
+    for name, author, top, titles in series_to_check():
+        found = pick_series(await fetch(name), author)
+        book = next_book(found, top, titles, today) if found else None
+        if not book:
+            continue
+        with db() as con:
+            old = con.execute("SELECT released FROM alerts WHERE series = ? AND position = ?",
+                              (name, book["position"])).fetchone()
+        if old and (old["released"] or not book["released"]):
+            continue  # already told you, and nothing changed
+        msg_id = await post(name, author, book)
+        with db() as con:
+            con.execute("INSERT OR REPLACE INTO alerts (series, position, title, author, released, msg_id) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        (name, book["position"], book["title"], author, int(book["released"]), msg_id))
+        posted += 1
+    return posted
+
+
+async def post_alert(series, author, book):
+    d = datetime.date.fromisoformat(book["date"])
+    when = "Out now." if book["released"] else f"Coming {d.day} {d:%B %Y}."
+    url = f"https://hardcover.app/books/{book['slug']}" if book["slug"] else None
+    embed = discord.Embed(title=book["title"], url=url,
+                          description=f"New in {series}, book {book['position']}, by {author}.\n{when}\n\n"
+                                      f"React {ADD} to add it to your list.")
+    msg = await client.get_channel(CHANNEL_ID).send(embed=embed)
+    await msg.add_reaction(ADD)
+    return msg.id
+
+
+async def add_from_alert(payload):
+    with db() as con:
+        alert = con.execute("SELECT * FROM alerts WHERE msg_id = ? AND added = 0", (payload.message_id,)).fetchone()
+        if not alert:
+            return
+        con.execute("UPDATE alerts SET added = 1 WHERE msg_id = ?", (payload.message_id,))
+    add_book(await lookup(f"{alert['title']} {alert['author']}"))
+    start_caching()
+    await client.get_channel(payload.channel_id).get_partial_message(payload.message_id).reply(
+        f"Added {alert['title']} to your list.", mention_author=False)
+
+
+async def weekly_series_check():
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as s:
+        async def fetch(name):
+            await asyncio.sleep(1.1)  # Hardcover allows about 60 requests a minute
+            return await hardcover_series(s, name)
+
+        while True:
+            with db() as con:
+                last = con.execute("SELECT value FROM meta WHERE key = 'series_checked'").fetchone()
+            if time.time() - float(last["value"] if last else 0) >= WEEK:
+                try:
+                    print(f"Series check: posted {await check_series(fetch, post_alert)} new books")
+                    with db() as con:
+                        con.execute("INSERT OR REPLACE INTO meta VALUES ('series_checked', ?)", (str(time.time()),))
+                except Exception as err:  # keep the bot alive; try again in an hour
+                    print(f"Series check failed: {err}")
+            await asyncio.sleep(3600)
 
 
 # ---------- web page ----------

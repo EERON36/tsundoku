@@ -90,8 +90,8 @@ pip install -r requirements.txt
 python -m unittest
 ```
 
-## Version 2
+## New books in your series
 
-- Import the Goodreads export file (titles include the series name and number).
-- Weekly check of a book database such as Hardcover for new books in those series.
-- Post new releases to the reading channel, with a button to add them to the list.
+Once a week, Tsundoku checks Hardcover for every series where you've finished or are reading a book. Each book after your highest book number gets one post in the reading channel, saying it's out now or when it's coming. React ➕ on the post to add it to your list. Box sets, collections and half-number novellas are skipped.
+
+To turn it on, make a free account at hardcover.app, copy your API key from Settings, then run `./setup.sh` again and paste it.
