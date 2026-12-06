@@ -307,7 +307,7 @@ async def on_raw_reaction_add(payload):
 
 # ---------- weekly series check (Hardcover) ----------
 # Once a week, for each series with a finished or current book, ask Hardcover for books past the highest
-# number on the list and post each new one to the reading channel once (and again when an announced one is out).
+# number on the list and post the next one to the reading channel once (and again when an announced one is out).
 
 HARDCOVER_TOKEN = os.environ.get("HARDCOVER_TOKEN", "").strip().removeprefix("Bearer ").strip()
 ADD = "➕"
@@ -317,8 +317,9 @@ SERIES_QUERY = """query ($name: String!) {
   series(where: {name: {_eq: $name}}, limit: 5) {
     name
     author { name }
-    book_series(where: {position: {_is_null: false}}, order_by: {position: asc}) {
+    book_series(where: {position: {_is_null: false}, compilation: {_eq: false}}, order_by: {position: asc}) {
       position
+      featured
       book { title release_date slug }
     }
   }
@@ -351,9 +352,10 @@ def pick_series(candidates, author):
     return same[0] if same else (candidates[0] if len(candidates) == 1 else None)
 
 
-def new_books(found, top, titles, today):
-    """Books after `top` that aren't on the list, one per whole number, skipping box sets and novellas."""
-    out = {}
+def next_book(found, top, titles, today):
+    """The next whole-numbered book after `top` that isn't on the list, or None until it has a release date.
+    Hardcover lists every edition and translation at a number; its main one is marked featured."""
+    best = None
     for bs in found.get("book_series") or []:
         book = bs.get("book") or {}
         title = (book.get("title") or "").strip()
@@ -365,12 +367,13 @@ def new_books(found, top, titles, today):
             continue
         if any(w in title.lower() for w in SKIP_WORDS):
             continue
-        date = book.get("release_date")
-        if int(pos) in out and (out[int(pos)]["date"] or not date):
-            continue  # keep one edition per number, preferring one with a date
-        out[int(pos)] = {"position": int(pos), "title": title, "date": date, "slug": book.get("slug"),
-                         "released": bool(date and date <= today)}
-    return [out[k] for k in sorted(out)]
+        rank = (pos, not bs.get("featured"), not book.get("release_date"))
+        if best is None or rank < best[0]:
+            best = (rank, {"position": int(pos), "title": title, "date": book.get("release_date"),
+                           "slug": book.get("slug")})
+    if not best or not best[1]["date"]:
+        return None
+    return {**best[1], "released": best[1]["date"] <= today}
 
 
 async def hardcover_series(session, name):
@@ -389,29 +392,26 @@ async def check_series(fetch, post, today=None):
     posted = 0
     for name, author, top, titles in series_to_check():
         found = pick_series(await fetch(name), author)
-        for book in new_books(found, top, titles, today) if found else []:
-            with db() as con:
-                old = con.execute("SELECT released FROM alerts WHERE series = ? AND position = ?",
-                                  (name, book["position"])).fetchone()
-            if old and (old["released"] or not book["released"]):
-                continue  # already told you, and nothing changed
-            msg_id = await post(name, author, book)
-            with db() as con:
-                con.execute("INSERT OR REPLACE INTO alerts (series, position, title, author, released, msg_id) "
-                            "VALUES (?, ?, ?, ?, ?, ?)",
-                            (name, book["position"], book["title"], author, int(book["released"]), msg_id))
-            posted += 1
+        book = next_book(found, top, titles, today) if found else None
+        if not book:
+            continue
+        with db() as con:
+            old = con.execute("SELECT released FROM alerts WHERE series = ? AND position = ?",
+                              (name, book["position"])).fetchone()
+        if old and (old["released"] or not book["released"]):
+            continue  # already told you, and nothing changed
+        msg_id = await post(name, author, book)
+        with db() as con:
+            con.execute("INSERT OR REPLACE INTO alerts (series, position, title, author, released, msg_id) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        (name, book["position"], book["title"], author, int(book["released"]), msg_id))
+        posted += 1
     return posted
 
 
 async def post_alert(series, author, book):
-    if book["released"]:
-        when = "Out now."
-    elif book["date"]:
-        d = datetime.date.fromisoformat(book["date"])
-        when = f"Coming {d.day} {d:%B %Y}."
-    else:
-        when = "Announced, no date yet."
+    d = datetime.date.fromisoformat(book["date"])
+    when = "Out now." if book["released"] else f"Coming {d.day} {d:%B %Y}."
     url = f"https://hardcover.app/books/{book['slug']}" if book["slug"] else None
     embed = discord.Embed(title=book["title"], url=url,
                           description=f"New in {series}, book {book['position']}, by {author}.\n{when}\n\n"

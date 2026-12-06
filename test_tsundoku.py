@@ -137,15 +137,21 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
         book("Red Rising", "Red Rising Saga", "1", "finished")
         book("Light Bringer", "Red Rising Saga", "6", "finished")
         book("Unsouled", "Cradle", "1", "to-read")  # never read from: not checked
+        book("Empire", "Sun Eater", "1", "finished")  # next book has no date yet: not posted
 
         hardcover = {"Red Rising Saga": [
             {"author": {"name": "Someone Else"}, "book_series": [{"position": 7, "book": {"title": "Wrong"}}]},
             {"author": {"name": "Pierce Brown"}, "book_series": [
                 {"position": 6, "book": {"title": "Light Bringer", "release_date": "2023-07-25"}},
                 {"position": 6.5, "book": {"title": "A Novella", "release_date": "2025-01-01"}},
-                {"position": 7, "book": {"title": "Red God", "release_date": "2027-03-02", "slug": "red-god"}},
-                {"position": 7, "book": {"title": "Red God", "release_date": None}},
-                {"position": 8, "book": {"title": "Red Rising Box Set", "release_date": "2026-01-01"}},
+                {"position": 7, "book": {"title": "Красный бог", "release_date": "2027-03-02"}},
+                {"position": 7, "featured": True, "book": {"title": "Red God", "release_date": "2027-03-02"}},
+                {"position": 8, "featured": True, "book": {"title": "Book 8", "release_date": "2028-01-01"}},
+            ]}],
+            "Cradle": [{"author": {"name": "Will Wight"}, "book_series": [  # never read from: not asked
+                {"position": 2, "featured": True, "book": {"title": "Soulsmith", "release_date": "2016-01-01"}}]}],
+            "Sun Eater": [{"author": {"name": "Pierce Brown"}, "book_series": [
+                {"position": 2, "featured": True, "book": {"title": "Untitled", "release_date": None}},
             ]}]}
         asked, posts = [], []
 
@@ -158,7 +164,7 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
             return 1000 + len(posts)
 
         self.assertEqual(await t.check_series(fetch, post, today="2026-12-06"), 1)
-        self.assertEqual(asked, ["Red Rising Saga"])
+        self.assertEqual(asked, ["Red Rising Saga", "Sun Eater"])
         self.assertEqual(posts, [("Red Rising Saga", 7, "Red God", False)])
 
         self.assertEqual(await t.check_series(fetch, post, today="2026-12-13"), 0)  # no repeat
