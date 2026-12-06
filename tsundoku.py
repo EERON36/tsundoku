@@ -124,6 +124,11 @@ client = discord.Client(intents=intents)
 
 
 @client.event
+async def on_ready():
+    print(f"Discord: logged in as {client.user}, watching channel {CHANNEL_ID}")
+
+
+@client.event
 async def on_message(msg):
     if msg.author.bot or msg.channel.id != CHANNEL_ID or not msg.content.strip():
         return
@@ -224,6 +229,7 @@ async def main():
     await web.TCPSite(runner, "0.0.0.0", PORT).start()
     print(f"Web page on port {PORT}")
     if TOKEN:
+        discord.utils.setup_logging()  # show connection errors in docker logs
         await client.start(TOKEN)
     else:
         print("No DISCORD_TOKEN set, running the web page only.")
