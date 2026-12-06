@@ -10,7 +10,7 @@ import discord
 from aiohttp import web
 
 TOKEN = os.environ.get("DISCORD_TOKEN", "")
-CHANNEL_ID = int(os.environ.get("READING_CHANNEL_ID", "0"))
+CHANNEL_ID = int(os.environ.get("READING_CHANNEL_ID") or 0)
 DB_PATH = os.environ.get("DB_PATH", "tsundoku.db")
 PORT = int(os.environ.get("PORT", "8080"))
 UNDO = "❌"
