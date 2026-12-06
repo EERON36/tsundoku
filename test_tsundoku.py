@@ -34,12 +34,28 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Dune &lt;script&gt;", page)  # escaped
         self.assertNotIn("<script>", page)
 
-        book_id = t.list_books(False)[0]["id"]
-        await self.web.post(f"/books/{book_id}/archive")
-        self.assertEqual(len(t.list_books(False)), 0)
-        self.assertEqual(len(t.list_books(True)), 1)
-        await self.web.post(f"/books/{book_id}/archive")
-        self.assertEqual(len(t.list_books(False)), 1)
+        book_id = t.list_books("to-read")[0]["id"]
+        for status in ("reading", "finished"):
+            r = await self.web.post(f"/books/{book_id}/{status}", allow_redirects=False)
+            self.assertTrue(r.headers["Location"].startswith("https://www.goodreads.com/search?q=Dune"))
+            self.assertEqual([b["id"] for b in t.list_books(status)], [book_id])
+            self.assertEqual(t.list_books("to-read"), [])
+        self.assertIn("Finished (1)", await (await self.web.get("/")).text())
+
+        r = await self.web.post(f"/books/{book_id}/to-read", allow_redirects=False)
+        self.assertEqual(r.headers["Location"], "/")
+        self.assertEqual(len(t.list_books("to-read")), 1)
+        self.assertEqual((await self.web.post(f"/books/{book_id}/bogus")).status, 404)
+
+    async def test_old_database_gets_reading_column(self):
+        os.remove(t.DB_PATH)
+        with t.db() as con:
+            con.execute("CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL, author TEXT NOT NULL "
+                        "DEFAULT '', cover TEXT, link TEXT, added TEXT NOT NULL DEFAULT (date('now')), "
+                        "archived INTEGER NOT NULL DEFAULT 0, msg_id INTEGER, reply_id INTEGER)")
+            con.execute("INSERT INTO books (title) VALUES ('Old book')")
+        t.init_db()
+        self.assertEqual(t.list_books("to-read")[0]["title"], "Old book")
 
     async def test_api(self):
         t.add_book(FAKE)
@@ -54,7 +70,7 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(t.remove_by_message(222)["id"], a)  # reaction on the bot's reply
         self.assertIsNotNone(t.remove_by_message(333))       # reaction on the user's post
         self.assertIsNone(t.remove_by_message(999))
-        self.assertEqual(t.list_books(False), [])
+        self.assertEqual(t.list_books("to-read"), [])
 
 
 class CandidatesTest(unittest.TestCase):
