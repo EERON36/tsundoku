@@ -306,7 +306,7 @@ radial-gradient(900px 560px at 100% -4%,rgba(214,140,60,.12),transparent 60%);
 radial-gradient(900px 560px at 100% -4%,rgba(214,140,60,.13),transparent 60%)}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-html{font-size:17px;-webkit-text-size-adjust:100%}
+html{font-size:15px;-webkit-text-size-adjust:100%}
 body{margin:0;min-height:100vh;background:var(--glow),var(--bg);background-attachment:fixed;color:var(--text);
 line-height:1.45;-webkit-font-smoothing:antialiased;
 font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
@@ -379,7 +379,6 @@ border:0;border-radius:12px;background:var(--tint);color:var(--accent);cursor:po
 .panel .row:hover .actions,.panel .row:focus-within .actions{opacity:1}
 }
 @media (max-width:700px){
-html{font-size:16px}
 main{padding:2.75rem 1rem 4rem}
 h1{font-size:2.6rem}
 .omni input{padding-right:1.1rem}
