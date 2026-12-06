@@ -42,6 +42,7 @@ COLUMNS = {  # added after version 1; old databases get them on startup
     "goodreads_id": "INTEGER",
     "series": "TEXT",
     "series_no": "TEXT",
+    "audiobook": "INTEGER",  # from Hardcover: 1 yes, 0 no, NULL not asked yet
 }
 
 
@@ -235,15 +236,29 @@ async def fetch_cover(session, book_id, url):
     return cover_path(book_id)
 
 
+async def download_covers(session):
+    with db() as con:
+        rows = con.execute("SELECT id, cover FROM books WHERE cover IS NOT NULL").fetchall()
+    for r in rows:
+        if not os.path.exists(cover_path(r["id"])):
+            await fetch_cover(session, r["id"], r["cover"])
+
+
 async def cache_covers():
-    """Download every cover not cached yet, one at a time."""
+    """Download every cover not cached yet, one at a time. With a Hardcover key, also ask Hardcover about
+    new books (audiobook, and a cover when Open Library had none), then download those covers too."""
     async with cache_lock:
-        with db() as con:
-            rows = con.execute("SELECT id, cover FROM books WHERE cover IS NOT NULL").fetchall()
-        todo = [r for r in rows if not os.path.exists(cover_path(r["id"]))]
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as s:
-            for r in todo:
-                await fetch_cover(s, r["id"], r["cover"])
+            await download_covers(s)
+            if HARDCOVER_TOKEN:
+                async def find(title, author):
+                    await asyncio.sleep(1.1)  # Hardcover allows about 60 requests a minute
+                    return await hardcover_book(s, title, author)
+                try:
+                    await enrich(find)
+                except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError) as err:
+                    print(f"Hardcover lookup stopped, will retry on the next add or restart: {err}")
+                await download_covers(s)
 
 
 def start_caching():
@@ -376,14 +391,49 @@ def next_book(found, top, titles, today):
     return {**best[1], "released": best[1]["date"] <= today}
 
 
-async def hardcover_series(session, name):
-    async with session.post("https://api.hardcover.app/v1/graphql",
-                            json={"query": SERIES_QUERY, "variables": {"name": name}},
+async def hardcover(session, query, variables):
+    async with session.post("https://api.hardcover.app/v1/graphql", json={"query": query, "variables": variables},
                             headers={"authorization": f"Bearer {HARDCOVER_TOKEN}"}) as r:
         data = await r.json()
     if "errors" in data or "data" not in data:
         raise RuntimeError(f"Hardcover: {data.get('errors') or data}")
-    return data["data"]["series"]
+    return data["data"]
+
+
+async def hardcover_series(session, name):
+    return (await hardcover(session, SERIES_QUERY, {"name": name}))["series"]
+
+
+# ---------- covers and audiobooks (Hardcover) ----------
+# Goodreads exports of Kindle and self-published books have no ISBN, so Open Library has no cover for them.
+# Hardcover's search finds them by title and author, and says whether an audiobook exists.
+
+SEARCH_QUERY = """query ($q: String!) { search(query: $q, query_type: "Book", per_page: 5) { results } }"""
+
+
+def pick_hit(hits, author):
+    """The first search result by the same author: (cover url or None, has audiobook), or None."""
+    for hit in hits:
+        doc = hit.get("document") or {}
+        if any(surname(a) == surname(author) for a in doc.get("author_names") or []) or not author:
+            return (doc.get("image") or {}).get("url"), bool(doc.get("has_audiobook"))
+    return None
+
+
+async def hardcover_book(session, title, author):
+    data = await hardcover(session, SEARCH_QUERY, {"q": f"{title} {author}".strip()})
+    return pick_hit(((data.get("search") or {}).get("results") or {}).get("hits") or [], author)
+
+
+async def enrich(find):
+    """Ask once per book; a book Hardcover doesn't know is marked as having no audiobook."""
+    with db() as con:
+        rows = con.execute("SELECT id, title, author FROM books WHERE audiobook IS NULL").fetchall()
+    for r in rows:
+        url, audio = await find(r["title"], r["author"]) or (None, False)
+        with db() as con:
+            con.execute("UPDATE books SET audiobook = ?, cover = COALESCE(cover, ?) WHERE id = ?",
+                        (int(audio), url, r["id"]))
 
 
 async def check_series(fetch, post, today=None):
@@ -455,101 +505,101 @@ async def weekly_series_check():
 # ---------- web page ----------
 
 CSS = """
-:root{color-scheme:light dark;--bg:#f4f3ef;--raised:#fff;--text:#1d1d1f;--muted:#6b6b70;--accent:#0066cc;--on-accent:#fff;
---tint:rgba(0,102,204,.09);--tint-hover:rgba(0,102,204,.16);--fill:rgba(118,118,128,.12);--hover:rgba(0,0,0,.035);
---line:rgba(0,0,0,.08);--sheet:0 1px 2px rgba(0,0,0,.04),0 14px 36px rgba(31,27,20,.07);
---glow:radial-gradient(1100px 620px at 8% -12%,rgba(0,102,204,.10),transparent 62%),
-radial-gradient(900px 560px at 100% -4%,rgba(214,140,60,.12),transparent 60%);
+:root{color-scheme:light dark;--bg:#fafaf8;--raised:#fff;--text:#1d1d1f;--muted:#6e6e73;--accent:#0066cc;--on-accent:#fff;
+--tint:rgba(0,102,204,.08);--tint-hover:rgba(0,102,204,.15);--fill:rgba(118,118,128,.12);--hover:rgba(0,0,0,.035);
+--select:rgba(0,0,0,.06);--line:rgba(0,0,0,.075);--sheet:0 1px 2px rgba(0,0,0,.04),0 10px 30px rgba(31,27,20,.07);
 --serif:"New York","Iowan Old Style","Charter","Cambria","Georgia",ui-serif,serif;--ease:cubic-bezier(.16,1,.3,1)}
-@media (prefers-color-scheme:dark){:root{--bg:#0b0b0d;--raised:#18181b;--text:#f5f5f7;--muted:#a1a1a6;--accent:#5aa9ff;
---on-accent:#00172e;--tint:rgba(90,169,255,.14);--tint-hover:rgba(90,169,255,.24);--fill:rgba(118,118,128,.24);
---hover:rgba(255,255,255,.05);--line:rgba(255,255,255,.08);--sheet:0 1px 0 rgba(255,255,255,.04) inset,0 18px 40px rgba(0,0,0,.5);
---glow:radial-gradient(1100px 620px at 8% -12%,rgba(64,120,255,.20),transparent 62%),
-radial-gradient(900px 560px at 100% -4%,rgba(214,140,60,.13),transparent 60%)}}
+@media (prefers-color-scheme:dark){:root{--bg:#0f0f11;--raised:#1a1a1d;--text:#f2f2f4;--muted:#9a9aa0;--accent:#5aa9ff;
+--on-accent:#00172e;--tint:rgba(90,169,255,.13);--tint-hover:rgba(90,169,255,.22);--fill:rgba(118,118,128,.24);
+--hover:rgba(255,255,255,.04);--select:rgba(255,255,255,.08);--line:rgba(255,255,255,.08);
+--sheet:0 1px 0 rgba(255,255,255,.04) inset,0 14px 36px rgba(0,0,0,.45)}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-html{font-size:15px;-webkit-text-size-adjust:100%}
-body{margin:0;min-height:100vh;background:var(--glow),var(--bg);background-attachment:fixed;color:var(--text);
-line-height:1.45;-webkit-font-smoothing:antialiased;
+html{font-size:13px;-webkit-text-size-adjust:100%}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);line-height:1.45;-webkit-font-smoothing:antialiased;
 font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
 ::selection{background:var(--accent);color:var(--on-accent)}
 a{color:inherit;text-decoration:none}
 a:hover{color:var(--accent)}
-:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:8px}
-main{max-width:880px;margin:0 auto;padding:5rem 2rem 6rem}
-h1{font-family:var(--serif);font-size:3.25rem;font-weight:600;line-height:1;letter-spacing:-.02em;margin:0}
-.summary{color:var(--muted);margin:.75rem 0 0;font-size:1.1rem}
-.omni{position:relative;margin-top:2rem}
-.omni input{width:100%;font:inherit;font-size:1.05rem;min-height:3.5rem;padding:.8rem 9rem .8rem 3.1rem;border-radius:16px;
-border:0;background:var(--raised) no-repeat 1.1rem 50%/1.15rem;color:var(--text);box-shadow:var(--sheet);
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+main{max-width:1100px;margin:0 auto;padding:0 2.5rem}
+.app{display:grid;grid-template-columns:13rem minmax(0,1fr);gap:4rem}
+.side{position:sticky;top:0;align-self:start;height:100vh;padding:3.25rem 0 2rem}
+h1{font-family:var(--serif);font-size:1.85rem;font-weight:600;line-height:1;letter-spacing:-.015em;margin:0 0 2.25rem .65rem}
+.tabs{display:flex;flex-direction:column;gap:.1rem}
+[role="tab"]{font:inherit;font-weight:500;text-align:left;min-height:2.2rem;padding:.4rem .65rem;border:0;border-radius:7px;
+background:transparent;color:var(--text);cursor:pointer;display:flex;align-items:center;gap:.5rem;transition:background-color .15s}
+[role="tab"]:hover{background:var(--hover)}
+[role="tab"][aria-selected="true"]{background:var(--select);font-weight:600}
+[role="tab"] .count{margin-left:auto;font-weight:500}
+#tab-import{margin-top:1.5rem;color:var(--muted)}
+#tab-import[aria-selected="true"]{color:var(--text)}
+.content{padding:3rem 0 6rem;min-width:0}
+.omni{position:relative}
+.omni input{width:100%;font:inherit;min-height:2.65rem;padding:.5rem 9rem .5rem 2.35rem;border-radius:9px;
+border:1px solid var(--line);background:var(--raised) no-repeat .8rem 50%/1rem;color:var(--text);
 background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238e8e93' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='m20 20-4.6-4.6'/%3E%3C/svg%3E");
--webkit-appearance:none;appearance:none;transition:box-shadow .25s var(--ease)}
+-webkit-appearance:none;appearance:none;transition:border-color .2s,box-shadow .2s var(--ease)}
 .omni input::placeholder{color:var(--muted);opacity:1}
 .omni input::-webkit-search-cancel-button{display:none}
-.omni input:focus{outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 45%,transparent),var(--sheet)}
-.omni .btn{position:absolute;right:.45rem;top:50%;transform:translateY(-50%);max-width:16rem;overflow:hidden;
+.omni input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--tint)}
+.omni .btn{position:absolute;right:.3rem;top:50%;transform:translateY(-50%);max-width:16rem;overflow:hidden;
 text-overflow:ellipsis;white-space:nowrap;display:block}
 .omni .btn:active{transform:translateY(-50%) scale(.97)}
-.btn{font:inherit;font-size:.9rem;font-weight:600;line-height:1.2;min-height:2.6rem;padding:.65rem 1.1rem;
-border-radius:12px;border:0;cursor:pointer;background:var(--tint);color:var(--accent);
-display:inline-flex;align-items:center;justify-content:center;transition:background-color .2s,transform .2s var(--ease)}
+.btn{font:inherit;font-size:.92rem;font-weight:600;line-height:1.2;min-height:2rem;padding:.4rem .8rem;
+border-radius:7px;border:0;cursor:pointer;background:var(--tint);color:var(--accent);
+display:inline-flex;align-items:center;justify-content:center;transition:background-color .15s,transform .2s var(--ease)}
 .btn:hover{background:var(--tint-hover);color:var(--accent)}
 .btn:active{transform:scale(.97)}
 .btn.primary{background:var(--accent);color:var(--on-accent)}
 .btn.primary:hover{background:color-mix(in srgb,var(--accent) 86%,#000);color:var(--on-accent)}
 form{margin:0}
-section{margin-top:3.25rem}
-h2{font-size:1.3rem;line-height:1.2;letter-spacing:-.015em;margin:0 0 .9rem .25rem;display:flex;align-items:baseline;gap:.5rem}
+section{margin-top:2.5rem}
+h2{font-size:1.2rem;line-height:1.2;letter-spacing:-.01em;margin:0 0 .75rem .6rem;display:flex;align-items:baseline;gap:.45rem}
 .count{color:var(--muted);font-weight:500}
-h3{margin:0;font-size:1rem;line-height:1.3;letter-spacing:-.01em}
-.meta{color:var(--muted);margin:.15rem 0 0;font-size:.85rem}
-.actions{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:flex-end}
-.sheet{background:var(--raised);border-radius:18px;box-shadow:var(--sheet)}
-.rows{list-style:none;margin:0;padding:.4rem}
-.row{position:relative;display:grid;grid-template-columns:2.5rem 1fr auto;gap:1.1rem;align-items:center;
-padding:.75rem .85rem;border-radius:12px;transition:background-color .2s}
+h3{margin:0;font-size:1rem;font-weight:600;line-height:1.3;display:flex;align-items:center;flex-wrap:wrap;gap:.25rem .5rem}
+.meta{color:var(--muted);margin:.1rem 0 0;font-size:.92rem}
+.tag{font-size:.77rem;font-weight:600;letter-spacing:.01em;color:var(--muted);border:1px solid var(--line);
+border-radius:5px;padding:.05rem .4rem}
+.actions{display:flex;flex-wrap:wrap;gap:.4rem;justify-content:flex-end}
+.rows{list-style:none;margin:0;padding:0}
+.row{position:relative;display:grid;grid-template-columns:2rem 1fr auto;gap:1rem;align-items:center;
+padding:.55rem .6rem;border-radius:8px;transition:background-color .15s}
 .row:hover{background:var(--hover)}
-.row+.row::before{content:"";position:absolute;top:0;left:4.45rem;right:.85rem;height:1px;background:var(--line)}
+.row+.row::before{content:"";position:absolute;top:0;left:3.6rem;right:.6rem;height:1px;background:var(--line)}
 .row:hover::before,.row:hover+.row::before{opacity:0}
-.cover{display:block;width:100%;height:auto;aspect-ratio:2/3;object-fit:cover;border-radius:4px;
-box-shadow:0 1px 2px rgba(0,0,0,.18),0 3px 8px rgba(0,0,0,.12);background:var(--fill)}
+.cover{display:block;width:100%;height:auto;aspect-ratio:2/3;object-fit:cover;border-radius:3px;
+box-shadow:0 1px 2px rgba(0,0,0,.18),0 2px 6px rgba(0,0,0,.1);background:var(--fill)}
 .made{background:linear-gradient(160deg,hsl(var(--h) 42% 40%),hsl(var(--h) 46% 26%))}
 .made *{display:none}
-.empty{color:var(--muted);text-align:center;padding:2.5rem 1.5rem;margin:0}
-.bar{margin-top:3.25rem;margin-bottom:1rem}
-.tabs{display:inline-flex;gap:.2rem;padding:.25rem;border-radius:13px;background:var(--fill);max-width:100%}
-[role="tab"]{font:inherit;font-size:.92rem;font-weight:600;white-space:nowrap;min-height:2.5rem;padding:.45rem 1.05rem;border:0;
-border-radius:10px;background:transparent;color:var(--muted);cursor:pointer;display:flex;align-items:baseline;
-justify-content:center;gap:.4rem;transition:background-color .25s var(--ease),color .25s var(--ease),box-shadow .25s var(--ease)}
-[role="tab"]:hover{color:var(--text)}
-[role="tab"][aria-selected="true"]{background:var(--raised);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.12),0 1px 1px rgba(0,0,0,.04)}
-[role="tab"] .count{font-weight:500}
-.panel{margin-top:0}
-.panel-title{display:none}
-.searching .panel-title{display:flex;margin-top:2.25rem}
-.searching .bar{display:none}
-.import{padding:1.75rem 1.75rem 2rem}
-.import p{color:var(--muted);margin:0 0 1.25rem;max-width:40rem}
+.now .rows{background:var(--raised);border-radius:12px;box-shadow:var(--sheet);padding:.4rem}
+.now .row{grid-template-columns:2.75rem 1fr auto;gap:1.1rem;padding:.7rem .75rem}
+.now .row+.row::before{left:4.6rem;right:.75rem}
+.now h3{font-size:1.08rem}
+.empty{color:var(--muted);padding:1.5rem .6rem;margin:0}
+.import{padding:0 .6rem}
+.import p{color:var(--muted);margin:0 0 1.25rem;max-width:36rem}
 .import form{display:flex;flex-wrap:wrap;gap:1rem;align-items:center}
-.import input{font:inherit;font-size:.9rem;color:var(--muted)}
-.import input::file-selector-button{font:inherit;font-weight:600;min-height:2.6rem;padding:.6rem 1.05rem;margin-right:1rem;
-border:0;border-radius:12px;background:var(--tint);color:var(--accent);cursor:pointer}
-.message{margin-top:4rem}
+.import input{font:inherit;color:var(--muted)}
+.import input::file-selector-button{font:inherit;font-weight:600;min-height:2rem;padding:.4rem .8rem;margin-right:1rem;
+border:0;border-radius:7px;background:var(--tint);color:var(--accent);cursor:pointer}
+.summary{color:var(--muted);margin:.75rem 0 0;font-size:1.08rem}
+.message{max-width:36rem;margin:6rem auto}
+.message h1{font-size:2.6rem;margin:0}
 .message .btn{margin-top:2rem}
 @media (hover:hover) and (pointer:fine){
-.panel .row .actions{opacity:0;transition:opacity .2s var(--ease)}
+.panel .row .actions{opacity:0;transition:opacity .15s var(--ease)}
 .panel .row:hover .actions,.panel .row:focus-within .actions{opacity:1}
 }
-@media (max-width:700px){
-main{padding:2.75rem 1rem 4rem}
-h1{font-size:2.6rem}
-.omni input{padding-right:1.1rem}
-.omni .btn{position:static;transform:none;margin-top:.6rem;width:100%;max-width:none}
-.omni .btn:active{transform:scale(.98)}
-.row{grid-template-columns:2.4rem 1fr;gap:.9rem;padding:.75rem .6rem}
-.row+.row::before{left:3.9rem}
+@media (max-width:760px){
+main{padding:0 1rem}
+.app{display:block}
+.side{position:static;height:auto;padding:2rem 0 0}
+.tabs{flex-direction:row;flex-wrap:wrap}
+#tab-import{margin-top:0}
+.content{padding-top:1.5rem}
+.row,.now .row{grid-template-columns:2rem 1fr}
 .row .actions{grid-column:2;justify-content:flex-start}
-.tabs{display:grid;grid-template-columns:1fr 1fr;width:100%}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 """
@@ -595,7 +645,8 @@ def heading(b):
     link = b["link"] or (goodreads_url(b) if b["goodreads_id"] else None)
     title = f'<a href="{e(link)}">{e(b["title"])}</a>' if link else e(b["title"])
     series = f' · {e(b["series"])} #{e(b["series_no"])}' if b["series"] else ""
-    return f'<h3>{title}</h3><p class="meta">{e(b["author"])}{series}</p>'
+    audio = ' <span class="tag">Audiobook</span>' if b["audiobook"] else ""
+    return f'<h3>{title}{audio}</h3><p class="meta">{e(b["author"])}{series}</p>'
 
 
 def row(b):
@@ -625,8 +676,8 @@ tabs.forEach((t, i) => {
     show(t.dataset.tab); history.replaceState(null, "", "#" + t.dataset.tab);
   });
   t.addEventListener("keydown", e => {
-    const step = {ArrowRight: 1, ArrowLeft: -1}[e.key];
-    if (step) { const next = tabs[(i + step + tabs.length) % tabs.length]; next.focus(); next.click(); }
+    const step = {ArrowDown: 1, ArrowUp: -1, ArrowRight: 1, ArrowLeft: -1}[e.key];
+    if (step) { e.preventDefault(); const next = tabs[(i + step + tabs.length) % tabs.length]; next.focus(); next.click(); }
   });
 });
 let matches = 0;
@@ -670,11 +721,10 @@ def panel(key, label, body):
 async def index(_):
     lists = {s: list_books(s) for s in STATUSES}
     parts = [
-        '<header><h1>Tsundoku</h1>'
         '<form class="omni" method="post" action="/add" role="search">'
         '<input id="find" name="q" type="search" required autocomplete="off" placeholder="Search or add a book" '
         'aria-label="Search your books, or type a title and author to add one">'
-        '<button class="btn primary" id="add" hidden>Add</button></form></header>'
+        '<button class="btn primary" id="add" hidden>Add</button></form>'
     ]
     if lists["reading"]:
         parts.append('<section class="now"><h2>Reading now</h2>'
@@ -699,10 +749,11 @@ async def index(_):
                  '<button class="btn primary">Import</button></form></div>')]
     tabs = "".join(f'<button type="button" role="tab" id="tab-{k}" data-tab="{k}" aria-controls="panel-{k}">'
                    f'{label}</button>' for k, label, _ in tab_list)
-    parts.append(f'<div class="bar"><div class="tabs" role="tablist" aria-label="Lists">{tabs}</div></div>')
     parts.append("".join(panel(k, label, body) for k, label, body in tab_list))
-    parts.append(PAGE_SCRIPT)
-    return web.Response(content_type="text/html", text=shell("Tsundoku", "".join(parts)))
+    side = ('<aside class="side"><h1>Tsundoku</h1><nav class="tabs" role="tablist" aria-orientation="vertical" '
+            f'aria-label="Lists">{tabs}</nav></aside>')
+    page = f'<div class="app">{side}<div class="content">{"".join(parts)}</div></div>{PAGE_SCRIPT}'
+    return web.Response(content_type="text/html", text=shell("Tsundoku", page))
 
 
 async def add(request):
