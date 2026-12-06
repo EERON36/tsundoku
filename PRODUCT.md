@@ -7,7 +7,7 @@
 web
 
 ## Users
-One person, the owner of a homelab, collecting books they want to read. They have low vision and read with a screen magnifier or zoomed browser, so large text and large, clearly labelled controls matter more than density.
+One person, the owner of a homelab, collecting books they want to read. The page uses regular text sizes so other people can use it too; the owner zooms the browser when needed. Clear, labelled controls matter more than density.
 
 ## Product Purpose
 Tsundoku keeps one "want to read" list. Books arrive from a Discord channel post or the web page, get a cover and author from Open Library, and move through to read, reading, finished or did not finish. Success: adding a book takes one post, and picking the next book is a glance.
@@ -27,6 +27,6 @@ Goodreads stays the record of what was read. Tsundoku is the fast inbox and shel
 - Goodreads export import; series name and number parsed from titles.
 
 ## Accessibility & Inclusion
-- Large base text and large tap targets for a low-vision user.
+- Regular text that scales cleanly with browser zoom; clear, labelled controls.
 - Visible keyboard focus, strong contrast in light and dark modes.
 - Never rely on colour or position alone to carry meaning.
