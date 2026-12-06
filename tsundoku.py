@@ -1,7 +1,10 @@
 """Tsundoku: a want-to-read list fed from a Discord channel, with a small web page."""
 import asyncio
+import csv
 import html
+import io
 import os
+import re
 import sqlite3
 from urllib.parse import quote_plus
 from contextlib import contextmanager
@@ -31,6 +34,14 @@ def db():
         con.close()
 
 
+COLUMNS = {  # added after version 1; old databases get them on startup
+    "status": "TEXT NOT NULL DEFAULT 'to-read'",
+    "goodreads_id": "INTEGER",
+    "series": "TEXT",
+    "series_no": "TEXT",
+}
+
+
 def init_db():
     with db() as con:
         con.execute("""CREATE TABLE IF NOT EXISTS books (
@@ -40,13 +51,19 @@ def init_db():
             cover TEXT,
             link TEXT,
             added TEXT NOT NULL DEFAULT (date('now')),
-            archived INTEGER NOT NULL DEFAULT 0,
             msg_id INTEGER,
-            reply_id INTEGER,
-            reading INTEGER NOT NULL DEFAULT 0)""")
+            reply_id INTEGER)""")
         cols = {r["name"] for r in con.execute("PRAGMA table_info(books)")}
-        if "reading" not in cols:  # databases made before the Reading state existed
-            con.execute("ALTER TABLE books ADD COLUMN reading INTEGER NOT NULL DEFAULT 0")
+        for name, kind in COLUMNS.items():
+            if name not in cols:
+                con.execute(f"ALTER TABLE books ADD COLUMN {name} {kind}")
+        if "archived" in cols:  # move the old archived/reading flags into status
+            reading = "WHEN reading = 1 THEN 'reading'" if "reading" in cols else ""
+            con.execute(f"UPDATE books SET status = CASE WHEN archived = 1 THEN 'finished' "
+                        f"{reading} ELSE 'to-read' END")
+            for old in ("archived", "reading"):
+                if old in cols:
+                    con.execute(f"ALTER TABLE books DROP COLUMN {old}")
 
 
 def add_book(book, msg_id=None):
@@ -72,27 +89,72 @@ def remove_by_message(message_id):
         return row
 
 
-STATES = {"to-read": (0, 0), "reading": (1, 0), "finished": (0, 1)}  # (reading, archived)
+STATUSES = ("reading", "to-read", "finished", "dnf")
 
 
 def set_status(book_id, status):
-    reading, archived = STATES[status]
     with db() as con:
-        con.execute("UPDATE books SET reading = ?, archived = ? WHERE id = ?",
-                    (reading, archived, book_id))
+        con.execute("UPDATE books SET status = ? WHERE id = ?", (status, book_id))
         return con.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
 
 
 def list_books(status):
-    reading, archived = STATES[status]
     with db() as con:
-        return con.execute("SELECT * FROM books WHERE reading = ? AND archived = ? ORDER BY id DESC",
-                           (reading, archived)).fetchall()
+        return con.execute("SELECT * FROM books WHERE status = ? ORDER BY added DESC, id DESC",
+                           (status,)).fetchall()
 
 
 def goodreads_url(b):
-    # shortcut: a Goodreads search, since Open Library rarely knows the Goodreads book ID.
+    if b["goodreads_id"]:
+        return f"https://www.goodreads.com/book/show/{b['goodreads_id']}"
+    # shortcut: a search for books added here, since Open Library rarely knows the Goodreads ID.
     return "https://www.goodreads.com/search?q=" + quote_plus(f"{b['title']} {b['author']}")
+
+
+# ---------- Goodreads import ----------
+
+SHELVES = {"read": "finished", "currently-reading": "reading", "to-read": "to-read",
+           "did-not-finish": "dnf"}
+SERIES = re.compile(r"\s*\(([^()]+?),?\s*#([\d.]+)\)\s*$")  # "Title (Series, #2)"
+
+
+def parse_title(raw):
+    """Split 'Title (Series, #2)' into ('Title', 'Series', '2')."""
+    m = SERIES.search(raw)
+    return (raw[:m.start()], m[1], m[2]) if m else (raw, None, None)
+
+
+def import_goodreads(text):
+    """Add or update books from a Goodreads export. Goodreads wins on status. Returns (added, updated)."""
+    rows = list(csv.DictReader(io.StringIO(text)))
+    if rows and not {"Book Id", "Title", "Exclusive Shelf"} <= rows[0].keys():
+        raise ValueError("This doesn't look like a Goodreads export.")
+    added = updated = 0
+    with db() as con:
+        for r in rows:
+            status = SHELVES.get(r["Exclusive Shelf"])
+            if not status:
+                continue
+            title, series, series_no = parse_title(r["Title"].strip())
+            author = " ".join(r["Author"].split())
+            gid = int(r["Book Id"])
+            isbn = r["ISBN13"].strip('="')
+            cover = f"https://covers.openlibrary.org/b/isbn/{isbn}-M.jpg" if isbn else None
+            date = r["Date Added"].replace("/", "-") or None
+            old = (con.execute("SELECT id FROM books WHERE goodreads_id = ?", (gid,)).fetchone()
+                   or con.execute("SELECT id FROM books WHERE goodreads_id IS NULL AND lower(title) = lower(?)",
+                                  (title,)).fetchone())
+            if old:
+                con.execute("UPDATE books SET title = ?, author = ?, status = ?, goodreads_id = ?, series = ?, "
+                            "series_no = ?, cover = COALESCE(cover, ?) WHERE id = ?",
+                            (title, author, status, gid, series, series_no, cover, old["id"]))
+                updated += 1
+            else:
+                con.execute("INSERT INTO books (title, author, status, goodreads_id, series, series_no, cover, added) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, date('now')))",
+                            (title, author, status, gid, series, series_no, cover, date))
+                added += 1
+    return added, updated
 
 
 # ---------- book lookup (Open Library, no key needed) ----------
@@ -181,20 +243,27 @@ body{{font:18px/1.5 system-ui,sans-serif;max-width:46rem;margin:2rem auto;paddin
 li{{display:flex;gap:1rem;align-items:center;margin:.75rem 0}}
 ul{{list-style:none;padding:0}} img{{width:48px;border-radius:4px}}
 .t{{flex:1}} small{{color:#555}} input,button{{font:inherit;padding:.4rem .7rem}}
-input[name=q]{{width:60%}}
+input[name=q]{{width:60%}} summary{{font-size:1.3rem;font-weight:bold;margin:1rem 0}}
 </style></head><body>
 <h1>Tsundoku</h1>
 <form method="post" action="/add"><label for="q">Add a book (title and author)</label><br>
 <input id="q" name="q" required autofocus> <button>Add</button></form>
-<p><small>Reading and Finished also open the book on Goodreads in a new tab, so you can mark it there.</small></p>
-{reading}<h2>To read ({count})</h2><ul>{todo}</ul>
-<details><summary>Finished ({acount})</summary><ul>{done}</ul></details>
+<p><small>Reading, Finished and Did not finish also open the book on Goodreads in a new tab,
+so you can mark it there.</small></p>
+{sections}
+<details><summary>Import from Goodreads</summary>
+<form method="post" action="/import" enctype="multipart/form-data">
+<p>On Goodreads, go to My Books, then Import and export, then Export Library. Choose that file here.
+Goodreads wins: books already here get its shelf.</p>
+<input type="file" name="file" accept=".csv" required aria-label="Goodreads export file">
+<button>Import</button></form></details>
 </body></html>"""
 
-
+TITLES = {"reading": "Reading now", "to-read": "To read", "finished": "Finished", "dnf": "Did not finish"}
 BUTTONS = {"to-read": [("reading", "Reading"), ("finished", "Finished")],
-           "reading": [("finished", "Finished"), ("to-read", "Back to list")],
-           "finished": [("to-read", "Restore")]}
+           "reading": [("finished", "Finished"), ("dnf", "Did not finish"), ("to-read", "Back to list")],
+           "finished": [("to-read", "Restore")],
+           "dnf": [("to-read", "Restore")]}
 
 
 def button(b, status, label):
@@ -204,24 +273,32 @@ def button(b, status, label):
             f'<button>{label}</button></form>')
 
 
-def book_li(b, state):
+def book_li(b):
     e = html.escape
     title = e(b["title"])
-    if b["link"]:
-        title = f'<a href="{e(b["link"])}">{title}</a>'
-    cover = f'<img src="{e(b["cover"])}" alt="">' if b["cover"] else ""
-    buttons = "".join(button(b, s, label) for s, label in BUTTONS[state])
-    return (f'<li>{cover}<span class="t">{title}<br><small>{e(b["author"])} · added {e(b["added"])}'
-            f'</small></span>{buttons}</li>')
+    link = b["link"] or (goodreads_url(b) if b["goodreads_id"] else None)
+    if link:
+        title = f'<a href="{e(link)}">{title}</a>'
+    cover = f'<img src="{e(b["cover"])}" alt="" loading="lazy">' if b["cover"] else ""
+    series = f' · {e(b["series"])} #{e(b["series_no"])}' if b["series"] else ""
+    buttons = "".join(button(b, s, label) for s, label in BUTTONS[b["status"]])
+    return (f'<li>{cover}<span class="t">{title}<br><small>{e(b["author"])}{series} · added '
+            f'{e(b["added"])}</small></span>{buttons}</li>')
+
+
+def section(status, rows):
+    heading = f"{TITLES[status]} ({len(rows)})"
+    items = f'<ul>{"".join(map(book_li, rows))}</ul>'
+    if status == "reading":
+        return f"<h2>{heading}</h2>{items}" if rows else ""
+    if status == "to-read":
+        return f"<h2>{heading}</h2>{items}"
+    return f"<details><summary>{heading}</summary>{items}</details>"
 
 
 async def index(_):
-    lists = {s: list_books(s) for s in STATES}
-    items = {s: "".join(book_li(b, s) for b in rows) for s, rows in lists.items()}
-    reading = f'<h2>Reading now</h2><ul>{items["reading"]}</ul>' if lists["reading"] else ""
-    return web.Response(content_type="text/html", text=PAGE.format(
-        reading=reading, count=len(lists["to-read"]), acount=len(lists["finished"]),
-        todo=items["to-read"], done=items["finished"]))
+    sections = "".join(section(s, list_books(s)) for s in STATUSES)
+    return web.Response(content_type="text/html", text=PAGE.format(sections=sections))
 
 
 async def add(request):
@@ -237,6 +314,21 @@ async def change_status(request):
     raise web.HTTPSeeOther(goodreads_url(row) if row and status != "to-read" else "/")
 
 
+async def import_page(request):
+    f = (await request.post()).get("file")
+    try:
+        if not hasattr(f, "file"):
+            raise ValueError("No file was chosen.")
+        added, updated = import_goodreads(f.file.read().decode("utf-8-sig"))
+        msg = f"Imported {added} new books and updated {updated}."
+    except (ValueError, KeyError, UnicodeDecodeError) as err:
+        msg = f"Import failed: {err}"
+    return web.Response(content_type="text/html", text=(
+        f'<!doctype html><html lang="en"><meta charset="utf-8"><title>Tsundoku import</title>'
+        f'<body style="font:18px system-ui;margin:2rem"><p>{html.escape(msg)}</p>'
+        f'<p><a href="/">Back to the list</a></p></body></html>'))
+
+
 async def api_books(_):
     """JSON for the Homepage dashboard's custom API widget."""
     todo, reading = list_books("to-read"), list_books("reading")
@@ -248,9 +340,10 @@ async def api_books(_):
 
 def make_app():
     # shortcut: no login, so keep it on the home network only; add auth before exposing it.
-    app = web.Application()
+    app = web.Application(client_max_size=20 * 1024**2)  # big Goodreads exports
     app.add_routes([web.get("/", index), web.post("/add", add),
-                    web.post(r"/books/{id:\d+}/{status:to-read|reading|finished}", change_status),
+                    web.post(r"/books/{id:\d+}/{status:to-read|reading|finished|dnf}", change_status),
+                    web.post("/import", import_page),
                     web.get("/api/books", api_books)])
     return app
 
