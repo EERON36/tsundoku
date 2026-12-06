@@ -8,6 +8,7 @@ from unittest.mock import patch
 os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "test.db")
 import tsundoku as t  # noqa: E402
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+from PIL import Image  # noqa: E402
 
 FAKE = {"title": "Dune <script>", "author": "Frank Herbert", "cover": None, "link": None}
 
@@ -110,8 +111,11 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
             async def __aenter__(self): return self
             async def __aexit__(self, *a): pass
 
+        big = io.BytesIO()
+        Image.effect_noise((1600, 2400), 60).save(big, "JPEG")  # like Hardcover's full-size pictures
+
         class FakeSession:
-            def get(self, url): return FakeResponse(b"x" * 5000 if "real" in url else b"GIF89a")
+            def get(self, url): return FakeResponse(big.getvalue() if "real" in url else b"GIF89a")
 
         real = t.add_book({**FAKE, "cover": "https://example.test/real.jpg"}, msg_id=10)
         blank = t.add_book({**FAKE, "cover": "https://example.test/blank.jpg"})
@@ -122,7 +126,7 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
         page = await (await self.web.get("/")).text()
         self.assertIn(f'src="/covers/{real}.jpg"', page)
         async with self.web.get(f"/covers/{real}.jpg") as r:
-            self.assertEqual(len(await r.read()), 5000)
+            self.assertEqual(Image.open(io.BytesIO(await r.read())).size, (200, 300))  # shrunk, same shape
         with t.db() as con:  # a blank cover is forgotten, so it isn't fetched again
             self.assertIsNone(con.execute("SELECT cover FROM books WHERE id = ?", (blank,)).fetchone()[0])
 
