@@ -293,94 +293,102 @@ async def on_raw_reaction_add(payload):
 # ---------- web page ----------
 
 CSS = """
-:root{color-scheme:light dark;--bg:#fbfbfd;--raised:#fff;--text:#1d1d1f;--muted:#5f5f66;--accent:#0066cc;
---on-accent:#fff;--tint:rgba(0,102,204,.1);--tint-hover:rgba(0,102,204,.17);--line:rgba(0,0,0,.1);
---shadow:0 6px 18px rgba(0,0,0,.13),0 1px 3px rgba(0,0,0,.08);--lift:0 16px 34px rgba(0,0,0,.2),0 2px 6px rgba(0,0,0,.08);
---ease:cubic-bezier(.16,1,.3,1)}
-@media (prefers-color-scheme:dark){:root{--bg:#000;--raised:#1c1c1e;--text:#f5f5f7;--muted:#a1a1a6;--accent:#4da3ff;
---on-accent:#00172e;--tint:rgba(77,163,255,.16);--tint-hover:rgba(77,163,255,.26);--line:rgba(255,255,255,.14);
---shadow:0 6px 18px rgba(0,0,0,.55);--lift:0 16px 34px rgba(0,0,0,.7)}}
+:root{color-scheme:light dark;--bg:#f4f3ef;--raised:#fff;--text:#1d1d1f;--muted:#6b6b70;--accent:#0066cc;--on-accent:#fff;
+--tint:rgba(0,102,204,.09);--tint-hover:rgba(0,102,204,.16);--fill:rgba(118,118,128,.12);--hover:rgba(0,0,0,.035);
+--line:rgba(0,0,0,.08);--sheet:0 1px 2px rgba(0,0,0,.04),0 14px 36px rgba(31,27,20,.07);
+--glow:radial-gradient(1100px 620px at 8% -12%,rgba(0,102,204,.10),transparent 62%),
+radial-gradient(900px 560px at 100% -4%,rgba(214,140,60,.12),transparent 60%);
+--serif:"New York","Iowan Old Style","Charter","Cambria","Georgia",ui-serif,serif;--ease:cubic-bezier(.16,1,.3,1)}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0b0d;--raised:#18181b;--text:#f5f5f7;--muted:#a1a1a6;--accent:#5aa9ff;
+--on-accent:#00172e;--tint:rgba(90,169,255,.14);--tint-hover:rgba(90,169,255,.24);--fill:rgba(118,118,128,.24);
+--hover:rgba(255,255,255,.05);--line:rgba(255,255,255,.08);--sheet:0 1px 0 rgba(255,255,255,.04) inset,0 18px 40px rgba(0,0,0,.5);
+--glow:radial-gradient(1100px 620px at 8% -12%,rgba(64,120,255,.20),transparent 62%),
+radial-gradient(900px 560px at 100% -4%,rgba(214,140,60,.13),transparent 60%)}}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html{font-size:17px;-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--text);line-height:1.45;-webkit-font-smoothing:antialiased;
+body{margin:0;min-height:100vh;background:var(--glow),var(--bg);background-attachment:fixed;color:var(--text);
+line-height:1.45;-webkit-font-smoothing:antialiased;
 font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
 ::selection{background:var(--accent);color:var(--on-accent)}
 a{color:inherit;text-decoration:none}
-a:hover{color:var(--accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.2em}
+a:hover{color:var(--accent)}
 :focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:8px}
-main{max-width:1200px;margin:0 auto;padding:3.5rem 2.5rem 5rem}
-header{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:1.75rem 3rem}
-h1{font-size:2.75rem;line-height:1.05;letter-spacing:-.025em;margin:0}
-.summary{color:var(--muted);margin:.6rem 0 0;font-size:1.05rem}
-.add{display:flex;gap:.75rem;flex:1 1 24rem;max-width:34rem}
-.add input{flex:1;min-width:0;font:inherit;min-height:3rem;padding:.7rem 1.1rem;border-radius:12px;
-border:1px solid var(--line);background:var(--raised);color:var(--text)}
-.add input::placeholder{color:var(--muted);opacity:1}
-.note{color:var(--muted);font-size:.9rem;margin:1.5rem 0 0;max-width:44rem}
-.btn{font:inherit;font-size:.9rem;font-weight:600;line-height:1.2;min-height:2.6rem;padding:.6rem 1.05rem;
+main{max-width:880px;margin:0 auto;padding:5rem 2rem 6rem}
+h1{font-family:var(--serif);font-size:3.25rem;font-weight:600;line-height:1;letter-spacing:-.02em;margin:0}
+.summary{color:var(--muted);margin:.75rem 0 0;font-size:1.1rem}
+.omni{position:relative;margin-top:2rem}
+.omni input{width:100%;font:inherit;font-size:1.05rem;min-height:3.5rem;padding:.8rem 9rem .8rem 3.1rem;border-radius:16px;
+border:0;background:var(--raised) no-repeat 1.1rem 50%/1.15rem;color:var(--text);box-shadow:var(--sheet);
+background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238e8e93' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='m20 20-4.6-4.6'/%3E%3C/svg%3E");
+-webkit-appearance:none;appearance:none;transition:box-shadow .25s var(--ease)}
+.omni input::placeholder{color:var(--muted);opacity:1}
+.omni input::-webkit-search-cancel-button{display:none}
+.omni input:focus{outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 45%,transparent),var(--sheet)}
+.omni .btn{position:absolute;right:.45rem;top:50%;transform:translateY(-50%);max-width:16rem;overflow:hidden;
+text-overflow:ellipsis;white-space:nowrap;display:block}
+.omni .btn:active{transform:translateY(-50%) scale(.97)}
+.btn{font:inherit;font-size:.9rem;font-weight:600;line-height:1.2;min-height:2.6rem;padding:.65rem 1.1rem;
 border-radius:12px;border:0;cursor:pointer;background:var(--tint);color:var(--accent);
 display:inline-flex;align-items:center;justify-content:center;transition:background-color .2s,transform .2s var(--ease)}
-.btn:hover{background:var(--tint-hover);text-decoration:none;color:var(--accent)}
+.btn:hover{background:var(--tint-hover);color:var(--accent)}
 .btn:active{transform:scale(.97)}
 .btn.primary{background:var(--accent);color:var(--on-accent)}
 .btn.primary:hover{background:color-mix(in srgb,var(--accent) 86%,#000);color:var(--on-accent)}
-.add .btn{min-height:3rem;font-size:1rem;padding:.6rem 1.4rem}
 form{margin:0}
-section{margin-top:3rem}
-h2{font-size:1.75rem;line-height:1.2;letter-spacing:-.02em;margin:0 0 .75rem;display:flex;align-items:baseline;gap:.6rem}
+section{margin-top:3.25rem}
+h2{font-size:1.3rem;line-height:1.2;letter-spacing:-.015em;margin:0 0 .9rem .25rem;display:flex;align-items:baseline;gap:.5rem}
 .count{color:var(--muted);font-weight:500}
-h3{margin:0;letter-spacing:-.01em}
-.meta{color:var(--muted);margin:.2rem 0 0;font-size:.85rem}
-.actions{display:flex;flex-wrap:wrap;gap:.6rem}
-.cover{display:block;width:100%;height:auto;aspect-ratio:2/3;object-fit:cover;border-radius:8px;box-shadow:var(--shadow);background:var(--raised)}
-.made{display:flex;flex-direction:column;justify-content:space-between;padding:.9rem;color:#fff;
-background:linear-gradient(160deg,hsl(var(--h) 42% 34%),hsl(var(--h) 46% 24%));overflow:hidden}
-.made b{font-size:1rem;line-height:1.2;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
-.made small{font-size:.7rem;opacity:.9}
-.empty{color:var(--muted);font-size:1.05rem;margin:0}
-.bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:1rem 2rem;margin-top:3rem;margin-bottom:1rem}
-.tabs{display:flex;gap:.25rem;padding:.3rem;border-radius:14px;background:var(--tint);overflow-x:auto;max-width:100%}
-[role="tab"]{font:inherit;font-size:.95rem;font-weight:600;white-space:nowrap;min-height:2.6rem;padding:.5rem 1.1rem;border:0;
-border-radius:10px;background:transparent;color:var(--muted);cursor:pointer;display:flex;align-items:baseline;gap:.4rem;
-transition:background-color .25s var(--ease),color .25s var(--ease)}
+h3{margin:0;font-size:1rem;line-height:1.3;letter-spacing:-.01em}
+.meta{color:var(--muted);margin:.15rem 0 0;font-size:.85rem}
+.actions{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:flex-end}
+.sheet{background:var(--raised);border-radius:18px;box-shadow:var(--sheet)}
+.rows{list-style:none;margin:0;padding:.4rem}
+.row{position:relative;display:grid;grid-template-columns:2.5rem 1fr auto;gap:1.1rem;align-items:center;
+padding:.75rem .85rem;border-radius:12px;transition:background-color .2s}
+.row:hover{background:var(--hover)}
+.row+.row::before{content:"";position:absolute;top:0;left:4.45rem;right:.85rem;height:1px;background:var(--line)}
+.row:hover::before,.row:hover+.row::before{opacity:0}
+.cover{display:block;width:100%;height:auto;aspect-ratio:2/3;object-fit:cover;border-radius:4px;
+box-shadow:0 1px 2px rgba(0,0,0,.18),0 3px 8px rgba(0,0,0,.12);background:var(--fill)}
+.made{background:linear-gradient(160deg,hsl(var(--h) 42% 40%),hsl(var(--h) 46% 26%))}
+.made *{display:none}
+.empty{color:var(--muted);text-align:center;padding:2.5rem 1.5rem;margin:0}
+.bar{margin-top:3.25rem;margin-bottom:1rem}
+.tabs{display:inline-flex;gap:.2rem;padding:.25rem;border-radius:13px;background:var(--fill);max-width:100%}
+[role="tab"]{font:inherit;font-size:.92rem;font-weight:600;white-space:nowrap;min-height:2.5rem;padding:.45rem 1.05rem;border:0;
+border-radius:10px;background:transparent;color:var(--muted);cursor:pointer;display:flex;align-items:baseline;
+justify-content:center;gap:.4rem;transition:background-color .25s var(--ease),color .25s var(--ease),box-shadow .25s var(--ease)}
 [role="tab"]:hover{color:var(--text)}
-[role="tab"][aria-selected="true"]{background:var(--raised);color:var(--text);box-shadow:0 1px 4px rgba(0,0,0,.12)}
+[role="tab"][aria-selected="true"]{background:var(--raised);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.12),0 1px 1px rgba(0,0,0,.04)}
 [role="tab"] .count{font-weight:500}
-.find{flex:0 1 20rem}
-.panel{margin-top:.5rem}
+.panel{margin-top:0}
 .panel-title{display:none}
-.searching .panel-title{display:flex;margin-top:2rem}
-.searching .tabs{opacity:.55}
-.import{padding:1rem .5rem}
-.find input{width:100%;font:inherit;min-height:3rem;padding:.7rem 1.1rem;border-radius:12px;border:1px solid var(--line);background:var(--raised);color:var(--text)}
-.find input::placeholder{color:var(--muted);opacity:1}
-.rows{list-style:none;padding:0;margin:0}
-.row{display:grid;grid-template-columns:2.6rem 1fr auto;gap:1.25rem;align-items:center;padding:.75rem .5rem;border-radius:10px}
-.row:hover{background:var(--tint)}
-.row+.row{box-shadow:0 -1px 0 var(--line)}
-.row .cover{border-radius:5px;box-shadow:none}
-.row .made{padding:0}
-.row .made *{display:none}
-.row h3{font-size:1rem;line-height:1.3}
-.import p{color:var(--muted);max-width:44rem;margin:0 0 1.25rem}
+.searching .panel-title{display:flex;margin-top:2.25rem}
+.searching .bar{display:none}
+.import{padding:1.75rem 1.75rem 2rem}
+.import p{color:var(--muted);margin:0 0 1.25rem;max-width:40rem}
 .import form{display:flex;flex-wrap:wrap;gap:1rem;align-items:center}
 .import input{font:inherit;font-size:.9rem;color:var(--muted)}
 .import input::file-selector-button{font:inherit;font-weight:600;min-height:2.6rem;padding:.6rem 1.05rem;margin-right:1rem;
 border:0;border-radius:12px;background:var(--tint);color:var(--accent);cursor:pointer}
-.message{max-width:40rem;margin:6rem auto 0}
-.message p{font-size:1.25rem;margin:0 0 2rem}
+.message{margin-top:4rem}
+.message .btn{margin-top:2rem}
+@media (hover:hover) and (pointer:fine){
+.panel .row .actions{opacity:0;transition:opacity .2s var(--ease)}
+.panel .row:hover .actions,.panel .row:focus-within .actions{opacity:1}
+}
 @media (max-width:700px){
 html{font-size:16px}
-main{padding:2rem 1.25rem 4rem}
-h1{font-size:2.2rem}
-.add{flex-basis:100%}
-section{margin-top:3rem}
-.row{grid-template-columns:2.4rem 1fr;gap:1rem;padding:.75rem .25rem}
-.row .actions{grid-column:2}
-.panel{margin-top:.5rem}
-.find{flex:1 1 100%}
+main{padding:2.75rem 1rem 4rem}
+h1{font-size:2.6rem}
+.omni input{padding-right:1.1rem}
+.omni .btn{position:static;transform:none;margin-top:.6rem;width:100%;max-width:none}
+.omni .btn:active{transform:scale(.98)}
+.row{grid-template-columns:2.4rem 1fr;gap:.9rem;padding:.75rem .6rem}
+.row+.row::before{left:3.9rem}
+.row .actions{grid-column:2;justify-content:flex-start}
 .tabs{display:grid;grid-template-columns:1fr 1fr;width:100%}
-[role="tab"]{justify-content:center}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 """
@@ -433,11 +441,13 @@ def row(b):
     return f'<li class="row">{cover(b)}<div>{heading(b)}</div>{buttons(b)}</li>'
 
 
-# Tabs switch the lists (the chosen tab survives reloads via the URL hash). Typing in Find a book
-# searches every list at once, showing each list that has matches under its own heading.
+# Tabs switch the lists (the chosen tab survives reloads via the URL hash). The one top bar searches every
+# list as you type; its Add button adds what you typed. Enter only adds when nothing matches, so a search
+# can't add a book by accident.
 PAGE_SCRIPT = """<script>
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 const find = document.getElementById("find");
+const addBtn = document.getElementById("add");
 let current = "to-read";
 function show(id) {
   current = id;
@@ -458,16 +468,30 @@ tabs.forEach((t, i) => {
     if (step) { const next = tabs[(i + step + tabs.length) % tabs.length]; next.focus(); next.click(); }
   });
 });
+let matches = 0;
 function search() {
-  const q = find.value.trim().toLowerCase();
+  const text = find.value.trim(), q = text.toLowerCase();
   document.body.classList.toggle("searching", !!q);
-  for (const r of document.querySelectorAll(".row")) r.hidden = !r.children[1].textContent.toLowerCase().includes(q);
-  if (!q) return show(current);
-  for (const p of document.querySelectorAll(".panel")) {
+  addBtn.hidden = !q;
+  addBtn.textContent = q ? "Add “" + text + "”" : "Add";
+  matches = 0;
+  for (const r of document.querySelectorAll(".row")) {
+    r.hidden = !r.children[1].textContent.toLowerCase().includes(q);
+    if (q && !r.hidden) matches++;
+  }
+  if (!q) {
+    for (const n of document.querySelectorAll(".now")) n.hidden = false;
+    return show(current);
+  }
+  for (const p of document.querySelectorAll(".panel, .now")) {
     p.hidden = p.id === "panel-import" || ![...p.querySelectorAll(".row")].some(r => !r.hidden);
   }
 }
 find.addEventListener("input", search);
+find.addEventListener("keydown", e => {
+  if (e.key === "Escape") { find.value = ""; search(); }
+  if (e.key === "Enter" && matches) e.preventDefault();
+});
 const start = location.hash.slice(1);
 show(tabs.some(t => t.dataset.tab === start) ? start : "to-read");
 </script>"""
@@ -485,22 +509,20 @@ def panel(key, label, body):
 async def index(_):
     lists = {s: list_books(s) for s in STATUSES}
     parts = [
-        '<header><div><h1>Tsundoku</h1>'
-        f'<p class="summary">{len(lists["to-read"])} to read · {len(lists["reading"])} reading · '
-        f'{len(lists["finished"])} finished</p></div>'
-        '<form class="add" method="post" action="/add">'
-        '<input name="q" required placeholder="Title and author" aria-label="Add a book: title and author">'
-        '<button class="btn primary">Add</button></form></header>'
-        '<p class="note">Start reading, Finished and Did not finish also open the book on Goodreads '
-        'in a new tab, so you can mark it there.</p>'
+        '<header><h1>Tsundoku</h1>'
+        '<form class="omni" method="post" action="/add" role="search">'
+        '<input id="find" name="q" type="search" required autocomplete="off" placeholder="Search or add a book" '
+        'aria-label="Search your books, or type a title and author to add one">'
+        '<button class="btn primary" id="add" hidden>Add</button></form></header>'
     ]
     if lists["reading"]:
-        parts.append(f'<section class="now"><h2>{count_heading("reading", lists["reading"])}</h2>'
-                     f'<ul class="rows">{"".join(map(row, lists["reading"]))}</ul></section>')
+        parts.append('<section class="now"><h2>Reading now</h2>'
+                     f'<ul class="rows sheet">{"".join(map(row, lists["reading"]))}</ul></section>')
 
     def rows_or(status, empty):
         rows = lists[status]
-        return f'<ul class="rows">{"".join(map(row, rows))}</ul>' if rows else f'<p class="empty">{empty}</p>'
+        return (f'<ul class="rows sheet">{"".join(map(row, rows))}</ul>' if rows
+                else f'<p class="empty sheet">{empty}</p>')
 
     tab_list = [("to-read", count_heading("to-read", lists["to-read"]),
                  rows_or("to-read", "Nothing waiting. Post a book in Discord or add one above.")),
@@ -509,16 +531,14 @@ async def index(_):
                 ("dnf", count_heading("dnf", lists["dnf"]),
                  rows_or("dnf", "No books set aside.")),
                 ("import", "Import",
-                 '<div class="import"><p>On Goodreads, open My Books, then Import and export, then Export '
+                 '<div class="import sheet"><p>On Goodreads, open My Books, then Import and export, then Export '
                  'Library. Choose that file here. Goodreads wins: books already in your list take its shelf.</p>'
                  '<form method="post" action="/import" enctype="multipart/form-data">'
                  '<input type="file" name="file" accept=".csv" required aria-label="Goodreads export file">'
                  '<button class="btn primary">Import</button></form></div>')]
     tabs = "".join(f'<button type="button" role="tab" id="tab-{k}" data-tab="{k}" aria-controls="panel-{k}">'
                    f'{label}</button>' for k, label, _ in tab_list)
-    parts.append('<div class="bar"><div class="tabs" role="tablist" aria-label="Lists">' + tabs + '</div>'
-                 '<div class="find"><input type="search" id="find" placeholder="Find a book" '
-                 'aria-label="Find a book" autocomplete="off"></div></div>')
+    parts.append(f'<div class="bar"><div class="tabs" role="tablist" aria-label="Lists">{tabs}</div></div>')
     parts.append("".join(panel(k, label, body) for k, label, body in tab_list))
     parts.append(PAGE_SCRIPT)
     return web.Response(content_type="text/html", text=shell("Tsundoku", "".join(parts)))

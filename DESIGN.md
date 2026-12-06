@@ -1,27 +1,30 @@
 # Design
 
-Pinned by the owner: Apple's design philosophy (calm, clear hierarchy, quiet chrome), as a compact, easy-to-scan list. Desktop first, good on mobile. The owner has low vision but found 20px text and big covers too much: keep text moderate and controls clear.
+Pinned by the owner: Apple's design philosophy, as clutter-free and premium as possible, in the spirit of Things 3, Apple Books and Linear. A compact, easy-to-scan list. Desktop first, good on mobile. The owner has low vision but found 20px text and big covers too much: keep text moderate and controls clear.
 
 ## World
-- A tidy list, like a well-kept reading log. Many books visible at once; nothing decorative.
-- Every section uses the same row: small cover, bold title, author and series below, actions on the right.
+- One quiet surface: a serif wordmark, one search bar, then the lists on soft rounded sheets.
+- Every list uses the same row: small book-like cover, bold title, author and series below, actions on the right.
 - Books without a cover get a small colour tile picked from the title, so rows stay aligned.
+- No explanatory copy on the page; the controls name their own actions.
 
 ## Type
-- The platform's own UI face (SF Pro on Apple devices, Segoe UI on Windows).
-- Base 17px (16px on phones). Large title 2.75rem bold, section titles 1.75rem semibold, tracking -0.02em on headings only.
+- Wordmark: a book serif (New York on Apple devices, Iowan Old Style, Charter, Cambria or Georgia elsewhere), 3.25rem semibold.
+- Everything else: the platform's UI face (SF Pro, Segoe UI). Base 17px (16px on phones).
 
-## Colour
-- Light: ground #fbfbfd, text #1d1d1f, secondary #5f5f66, accent #0066cc.
-- Dark (follows the system): ground #000, raised #1c1c1e, text #f5f5f7, secondary #a1a1a6, accent #4da3ff.
-- Accent marks actions only; rows get a faint accent tint on hover. Status is said in words, never colour alone.
+## Colour and surface
+- Light: warm paper ground #f4f3ef with two soft glows (blue top left, amber top right); white sheets; text #1d1d1f; secondary #6b6b70; accent #0066cc.
+- Dark (follows the system): ground #0b0b0d with deeper glows; sheets #18181b; text #f5f5f7; secondary #a1a1a6; accent #5aa9ff.
+- Sheets: 18px radius, soft shadow only. Inset hairline dividers between rows, like iOS lists.
+- Accent marks actions only. Status is said in words, never colour alone.
 
 ## Components
+- Search or add: one bar with a drawn magnifier. It filters every list as you type; an "Add" button holding the typed text appears when there is text. Enter only adds when nothing matches; Escape clears.
+- Tabs: an Apple-style segmented control for To read, Finished, Did not finish and Import. The chosen tab survives a reload. Two by two on phones.
+- Row actions: always visible in Reading now and on touch screens; on desktop lists they appear when you point at or tab into a row.
 - Buttons: about 44px tall, 12px radius. Primary is filled accent; secondary is accent text on a light accent tint.
-- Tabs, as an Apple-style segmented control: To read, Finished, Did not finish, Import. The chosen tab stays after a reload. Two by two on phones.
-- Find a book: sits beside the tabs and searches every list at once, showing each list with matches under its own heading.
-- Focus: 3px accent ring with offset on every control.
+- Focus: 3px accent ring on every control.
 
 ## Layout
-- Content width up to 1200px. Reading now stays on top; the tabs and Find a book sit below it.
-- On phones the actions drop below the title, still left-aligned with it.
+- One centred column up to 880px. Wordmark, search bar, Reading now, tabs, the chosen list.
+- On phones the Add button drops under the bar at full width, and row actions drop below the title.
