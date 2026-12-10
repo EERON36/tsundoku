@@ -2,6 +2,7 @@
 import asyncio
 import csv
 import datetime
+import difflib
 import html
 import io
 import os
@@ -191,20 +192,40 @@ def candidates(text):
             yield " ".join(words[:i] + words[i + 1:])
 
 
+SMALL_WORDS = {"the", "a", "an", "of", "and"}
+
+
+def looks_like(title, text):
+    """True if every word of the found title is (nearly) in what was typed, so a typo still matches
+    but a different book doesn't: "Mark of the Fool 3" must not become "Fool Moon"."""
+    typed = re.findall(r"[a-z0-9']+", plain(text))
+    words = [w for w in re.findall(r"[a-z0-9']+", plain(title.split(":")[0])) if w not in SMALL_WORDS]
+    return bool(words) and all(w in typed or difflib.get_close_matches(w, typed, 1, 0.75) for w in words)
+
+
 async def lookup(text):
-    """Best match for loose 'title author' text. Falls back to the raw text if nothing is found."""
+    """Best match for loose 'title author' text: Open Library, then Hardcover (better for indie books).
+    Falls back to the raw text if nothing that looks like it is found."""
     book = {"title": text, "author": "", "cover": None, "link": None, "found": False}
     docs = []
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as s:
             for q in candidates(text):
                 async with s.get("https://openlibrary.org/search.json",
-                                 params={"q": q, "limit": 1,
+                                 params={"q": q, "limit": 3,
                                          "fields": "title,author_name,cover_i,key"}) as r:
-                    docs = (await r.json()).get("docs", [])
+                    docs = [d for d in (await r.json()).get("docs", []) if looks_like(d.get("title") or "", text)]
                 if docs:
                     break
-    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            if not docs and HARDCOVER_TOKEN:
+                data = await hardcover(s, SEARCH_QUERY, {"q": text})
+                for hit in ((data.get("search") or {}).get("results") or {}).get("hits") or []:
+                    h = hit.get("document") or {}
+                    if looks_like(h.get("title") or "", text):
+                        return {"title": h["title"], "author": ", ".join((h.get("author_names") or [])[:2]),
+                                "cover": (h.get("image") or {}).get("url"), "found": True,
+                                "link": f"https://hardcover.app/books/{h['slug']}" if h.get("slug") else None}
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, RuntimeError):
         return book
     if docs:
         d = docs[0]
