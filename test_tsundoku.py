@@ -206,6 +206,9 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
                                           "Algorithms to Live By", "Brian Christian, Tom Griffiths"))
         self.assertFalse(t.audiobook_match(hit("Summary of James Clear's Atomic Habits", "Swift Reads"), "Atomic Habits", "James Clear"))
         self.assertFalse(t.audiobook_match(hit("Barren", "Peter V. Brett"), "The Painted Man", "Peter V. Brett"))
+        self.assertTrue(t.audiobook_match(hit("Extreme Ownership", "Jocko Willink & Leif Babin"),
+                                          "Extreme Ownership: How U.S. Navy SEALs Lead and Win", "Jocko Willink"))
+        self.assertTrue(t.audiobook_match(hit("Assassin\u2019s Apprentice", "Robin Hobb"), "Assassin's Apprentice", "Robin Hobb"))
 
     async def test_api(self):
         t.add_book(FAKE)

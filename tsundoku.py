@@ -467,8 +467,9 @@ apple_lock = asyncio.Lock()
 
 
 def plain(text):
-    """Lowercase without accents, so "Shōgun" matches "Shogun"."""
-    return unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
+    """Lowercase without accents or curly quotes, so "Shōgun" matches "Shogun" and "Assassin’s" "Assassin's"."""
+    text = (text or "").replace("\u2019", "'").replace("\u2018", "'")
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
 
 
 def audiobook_match(result, title, author):
@@ -476,8 +477,9 @@ def audiobook_match(result, title, author):
     name = re.sub(r"\(unabridged\)|\(abridged\)", "", plain(result.get("collectionName"))).strip()
     short = re.split(r"[:(]", plain(title))[0].strip()
     first_author = (author or "").split(",")[0]
+    artists = re.split(r"\s*(?:&|,| and )\s*", plain(result.get("artistName")))  # "Jocko Willink & Leif Babin"
     return bool(short) and name.startswith(short) and (not first_author or
-                                                       surname(plain(result.get("artistName"))) == surname(plain(first_author)))
+                                                       surname(plain(first_author)) in map(surname, artists))
 
 
 async def apple_audiobook(session, title, author):
