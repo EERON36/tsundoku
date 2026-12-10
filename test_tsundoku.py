@@ -222,6 +222,11 @@ class CandidatesTest(unittest.TestCase):
         self.assertIn("dune frank", c)
         self.assertEqual(len(c), 4)
 
+    def test_initials_get_spaces(self):
+        self.assertEqual(next(t.candidates("Blood Over Bright Haven M.L. Wang")), "Blood Over Bright Haven M. L. Wang")
+        self.assertEqual(next(t.candidates("The Hobbit J.R.R. Tolkien")), "The Hobbit J. R. R. Tolkien")
+        self.assertEqual(next(t.candidates("Mr. Penumbra's Bookstore")), "Mr. Penumbra's Bookstore")  # not initials
+
 
 if __name__ == "__main__":
     unittest.main()
