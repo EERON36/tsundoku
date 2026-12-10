@@ -198,6 +198,18 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(got[kept], ("https://example.test/own.jpg", 0))  # an existing cover is kept
         self.assertIn('Mark of the Fool 2 <span class="tag">Audiobook</span>', await (await self.web.get("/")).text())
 
+    def test_audiobook_match(self):
+        hit = lambda name, artist: {"collectionName": name, "artistName": artist}
+        self.assertTrue(t.audiobook_match(hit("James: A Novel (Unabridged)", "Percival Everett"), "James", "Percival L. Everett"))
+        self.assertTrue(t.audiobook_match(hit("Shogun", "James Clavell"), "Shōgun", "James Clavell"))
+        self.assertTrue(t.audiobook_match(hit("Algorithms to Live By", "Brian Christian"),
+                                          "Algorithms to Live By", "Brian Christian, Tom Griffiths"))
+        self.assertFalse(t.audiobook_match(hit("Summary of James Clear's Atomic Habits", "Swift Reads"), "Atomic Habits", "James Clear"))
+        self.assertFalse(t.audiobook_match(hit("Barren", "Peter V. Brett"), "The Painted Man", "Peter V. Brett"))
+        self.assertTrue(t.audiobook_match(hit("Extreme Ownership", "Jocko Willink & Leif Babin"),
+                                          "Extreme Ownership: How U.S. Navy SEALs Lead and Win", "Jocko Willink"))
+        self.assertTrue(t.audiobook_match(hit("Assassin\u2019s Apprentice", "Robin Hobb"), "Assassin's Apprentice", "Robin Hobb"))
+
     async def test_api(self):
         t.add_book(FAKE)
         data = await (await self.web.get("/api/books")).json()
