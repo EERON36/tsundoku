@@ -182,6 +182,7 @@ def import_goodreads(text):
 
 def candidates(text):
     """The full text, then (for typos) the text with one word left out at a time."""
+    text = re.sub(r"\b([A-Za-z])\.(?=[A-Za-z])", r"\1. ", text)  # Open Library misreads "M.L." but not "M. L."
     words = text.split()
     yield text
     if 3 <= len(words) <= 8:
