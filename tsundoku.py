@@ -55,7 +55,6 @@ COLUMNS = {  # added after version 1; old databases get them on startup
     "series": "TEXT",
     "series_no": "TEXT",
     "audiobook": "INTEGER",  # from Apple Books: 1 yes, 0 no, NULL not asked yet
-    "finished_on": "TEXT",  # date marked finished, for the yearly count
 }
 
 
@@ -118,8 +117,7 @@ STATUSES = ("reading", "to-read", "finished", "dnf")
 
 def set_status(book_id, status):
     with db() as con:
-        con.execute("UPDATE books SET status = ?, finished_on = CASE WHEN ? = 'finished' "
-                    "THEN COALESCE(finished_on, date('now')) END WHERE id = ?", (status, status, book_id))
+        con.execute("UPDATE books SET status = ? WHERE id = ?", (status, book_id))
         return con.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
 
 
@@ -127,22 +125,6 @@ def list_books(status):
     with db() as con:
         return con.execute("SELECT * FROM books WHERE status = ? ORDER BY added DESC, id DESC",
                            (status,)).fetchall()
-
-
-def finished_by_year():
-    """[(year, count)], newest first, for books with a finished date."""
-    with db() as con:
-        return con.execute("SELECT substr(finished_on, 1, 4), count(*) FROM books WHERE status = 'finished' "
-                           "AND finished_on IS NOT NULL GROUP BY 1 ORDER BY 1 DESC").fetchall()
-
-
-def year_text():
-    years = finished_by_year()
-    if not years:
-        return "No finished books with a date yet."
-    (year, n), rest = years[0], years[1:4]
-    return (f"You finished {n} book{'s' * (n != 1)} in {year}."
-            + "".join(f" {y}: {c}." for y, c in rest))
 
 
 def find_book(text):
@@ -201,19 +183,18 @@ def import_goodreads(text):
             isbn = r["ISBN13"].strip('="')
             cover = f"https://covers.openlibrary.org/b/isbn/{isbn}-M.jpg" if isbn else None
             date = r["Date Added"].replace("/", "-") or None
-            read_on = (r.get("Date Read") or "").replace("/", "-") or None if status == "finished" else None
             old = (con.execute("SELECT id FROM books WHERE goodreads_id = ?", (gid,)).fetchone()
                    or con.execute("SELECT id FROM books WHERE goodreads_id IS NULL AND lower(title) = lower(?)",
                                   (title,)).fetchone())
             if old:
                 con.execute("UPDATE books SET title = ?, author = ?, status = ?, goodreads_id = ?, series = ?, "
-                            "series_no = ?, cover = COALESCE(cover, ?), finished_on = COALESCE(?, finished_on) WHERE id = ?",
-                            (title, author, status, gid, series, series_no, cover, read_on, old["id"]))
+                            "series_no = ?, cover = COALESCE(cover, ?) WHERE id = ?",
+                            (title, author, status, gid, series, series_no, cover, old["id"]))
                 updated += 1
             else:
-                con.execute("INSERT INTO books (title, author, status, goodreads_id, series, series_no, cover, added, "
-                            "finished_on) VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, date('now')), ?)",
-                            (title, author, status, gid, series, series_no, cover, date, read_on))
+                con.execute("INSERT INTO books (title, author, status, goodreads_id, series, series_no, cover, added) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, date('now')))",
+                            (title, author, status, gid, series, series_no, cover, date))
                 added += 1
     return added, updated
 
@@ -401,7 +382,7 @@ async def on_message(msg):
 COMMANDS = {"!start": "reading", "!reading": "reading", "!finish": "finished", "!finished": "finished",
             "!done": "finished", "!dnf": "dnf"}
 DONE_WORDS = {"reading": "Started", "finished": "Finished", "dnf": "Set aside"}
-HELP = ("Commands: `!start book`, `!finish book`, `!dnf book`, `!year`. "
+HELP = ("Commands: `!start book`, `!finish book`, `!dnf book`. "
         "Type part of the title, like `!finish fool 3`.")
 
 
@@ -409,8 +390,6 @@ async def command(text):
     """Discord commands in the reading channel. Returns the reply text."""
     word, _, rest = text.partition(" ")
     word, rest = word.lower(), rest.strip()[:200]
-    if word == "!year":
-        return year_text()
     status = COMMANDS.get(word)
     if not status or not rest:
         return HELP
@@ -735,7 +714,14 @@ box-shadow:0 1px 2px rgba(0,0,0,.18),0 2px 6px rgba(0,0,0,.1);background:var(--f
 .now .row+.row::before{left:4.6rem;right:.75rem}
 .now h3{font-size:1.08rem}
 .empty{color:var(--muted);padding:1.5rem .6rem;margin:0}
-.years{font-size:1.05rem;margin:0 0 1rem}
+.pick{max-width:44rem}
+.card{display:grid;grid-template-columns:11rem 1fr;gap:2rem;align-items:center;padding:1.75rem;
+background:var(--raised);border:1px solid var(--line);border-radius:14px}
+.card h3{font-size:1.6rem;line-height:1.2;margin:0}
+.card .meta{font-size:1.1rem;margin-top:.4rem}
+.card .actions{display:flex;gap:.75rem;flex-wrap:wrap;margin-top:1.75rem}
+.card .btn{font-size:1.05rem;min-height:2.9rem;padding:.6rem 1.3rem}
+.pick-count{color:var(--muted);margin:0 0 1rem}
 .import{padding:0 .6rem}
 .import p{color:var(--muted);margin:0 0 1.25rem;max-width:36rem}
 .import form{display:flex;flex-wrap:wrap;gap:1rem;align-items:center}
@@ -759,6 +745,7 @@ main{padding:0 1rem}
 .content{padding-top:1.5rem}
 .row,.now .row{grid-template-columns:2rem 1fr}
 .row .actions{grid-column:2;justify-content:flex-start}
+.card{grid-template-columns:1fr;justify-items:start;padding:1.25rem}.card .cover{width:8rem}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 """
@@ -805,6 +792,14 @@ def heading(b):
     series = f' · {e(b["series"])} #{e(b["series_no"])}' if b["series"] else ""
     audio = ' <span class="tag">Audiobook</span>' if b["audiobook"] else ""
     return f'<h3>{title}{audio}</h3><p class="meta">{e(b["author"])}{series}</p>'
+
+
+def card(b):
+    """One To read book, big, for the Pick next view."""
+    start = (f'<form method="post" action="/books/{b["id"]}/reading" target="_blank" '
+             'onsubmit="setTimeout(()=>location.reload(),300)"><button class="btn primary">Start reading</button></form>')
+    return (f'<article class="card" hidden>{cover(b)}<div>{heading(b)}<div class="actions">{start}'
+            '<button type="button" class="btn next">Not now</button></div></div></article>')
 
 
 def row(b):
@@ -861,6 +856,18 @@ find.addEventListener("keydown", e => {
   if (e.key === "Escape") { find.value = ""; search(); }
   if (e.key === "Enter" && matches) e.preventDefault();
 });
+// Pick next: To read books one at a time, in a new random order on every visit.
+const cards = [...document.querySelectorAll(".card")].sort(() => Math.random() - .5);
+let at = 0;
+function showCard() {
+  cards.forEach((c, i) => c.hidden = i !== at);
+  const count = document.querySelector(".pick-count");
+  if (count) count.textContent = "Book " + (at + 1) + " of " + cards.length;
+}
+document.querySelectorAll(".next").forEach(b => b.addEventListener("click", () => {
+  at = (at + 1) % cards.length; showCard(); cards[at].querySelector(".next").focus();
+}));
+showCard();
 const start = location.hash.slice(1);
 show(tabs.some(t => t.dataset.tab === start) ? start : "to-read");
 </script>"""
@@ -894,9 +901,12 @@ async def index(_):
 
     tab_list = [("to-read", count_heading("to-read", lists["to-read"]),
                  rows_or("to-read", "Nothing waiting. Post a book in Discord or add one above.")),
+                ("pick", "Pick next",
+                 '<div class="pick"><p class="pick-count" aria-live="polite"></p>'
+                 + "".join(map(card, lists["to-read"])) + '</div>' if lists["to-read"]
+                 else '<p class="empty sheet">Nothing to pick from yet.</p>'),
                 ("finished", count_heading("finished", lists["finished"]),
-                 (f'<p class="years">{html.escape(year_text())}</p>' if finished_by_year() else "")
-                 + rows_or("finished", "No finished books yet.")),
+                 rows_or("finished", "No finished books yet.")),
                 ("dnf", count_heading("dnf", lists["dnf"]),
                  rows_or("dnf", "No books set aside.")),
                 ("import", "Import",

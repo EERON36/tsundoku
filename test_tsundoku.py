@@ -1,4 +1,3 @@
-import datetime
 """Run with: python -m unittest"""
 import io
 import os
@@ -217,7 +216,7 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["count"], 1)
         self.assertEqual(data["latest"], FAKE["title"])
 
-    async def test_discord_commands_and_year(self):
+    async def test_discord_commands_and_pick(self):
         for title in ("Mark of the Fool 2", "Mark of the Fool 3", "Dune"):
             t.add_book({"title": title, "author": "A", "cover": None, "link": None})
         t.set_status(t.find_book("fool 2")["id"], "finished")
@@ -230,9 +229,9 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Finished: **Mark of the Fool 3**\nMark it on Goodreads", await t.command("!finish fool 3"))
         self.assertIn("Couldn't find", await t.command("!dnf nothing like it"))
         self.assertIn("!finish book", await t.command("!huh"))
-        year = datetime.date.today().year
-        self.assertEqual(await t.command("!year"), f"You finished 2 books in {year}.")
-        self.assertIn(f"You finished 2 books in {year}.", await (await self.web.get("/")).text())
+        page = await (await self.web.get("/")).text()
+        self.assertEqual(page.count('<article class="card"'), 1)  # Pick next shows only To read (Dune)
+        self.assertIn("/books/", page[page.index('<article class="card"'):])
         with patch.object(t, "lookup", fake_lookup), patch.object(t, "start_caching", lambda: None):
             self.assertIn("Started:", await t.command("!start a brand new book"))  # added when missing
         self.assertEqual(len(t.list_books("reading")), 1)
