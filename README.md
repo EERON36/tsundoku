@@ -47,9 +47,9 @@ The page has no login. Keep it on your home network.
 3. Under **OAuth2**, then **URL Generator**, tick `bot`. Then tick View Channels, Send Messages, Embed Links, Attach Files, Add Reactions and Read Message History. Open the link to add the bot to your server.
 4. Make a reading channel. Turn on Developer Mode in Discord, right-click the channel and copy its ID.
 
-## Series alerts and audiobooks (optional)
+## Series alerts (optional)
 
-Both use [Hardcover](https://hardcover.app), a free book database with an API.
+These use [Hardcover](https://hardcover.app), a free book database with an API.
 
 1. Make a free account, then copy your API key from **Settings**, then **API**.
 2. Run `./setup.sh` again and paste the key.
@@ -80,7 +80,8 @@ For [Homepage](https://gethomepage.dev), this widget shows the size of your pile
 - One Python file, [tsundoku.py](tsundoku.py): a [discord.py](https://discordpy.readthedocs.io) bot and an [aiohttp](https://docs.aiohttp.org) web page in the same process.
 - SQLite for storage. Old databases are upgraded on startup.
 - [Open Library](https://openlibrary.org/developers/api) for lookups and covers. It needs no key, and it tolerates typos by retrying with one word left out at a time.
-- [Hardcover](https://docs.hardcover.app/api/getting-started/)'s GraphQL API for series, audiobooks and missing covers.
+- [Hardcover](https://docs.hardcover.app/api/getting-started/)'s GraphQL API for series and missing covers.
+- Apple's free [iTunes Search API](https://performance-partners.apple.com/search-api) for audiobooks. It needs no key and checks the UK store, then the US one.
 - Covers are shrunk to 300 px and served locally, so the page loads fast.
 - Server-rendered HTML with a little plain JavaScript. There is no build step. It follows your system's light or dark mode.
 

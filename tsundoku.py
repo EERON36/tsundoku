@@ -8,6 +8,7 @@ import os
 import re
 import sqlite3
 import time
+import unicodedata
 import zlib
 from urllib.parse import quote_plus
 from contextlib import contextmanager
@@ -273,17 +274,20 @@ async def download_covers(session):
 
 
 async def cache_covers():
-    """Download every cover not cached yet, one at a time. With a Hardcover key, also ask Hardcover about
-    new books (audiobook, and a cover when Open Library had none), then download those covers too."""
+    """Download every cover not cached yet, one at a time. Then look up new books: Apple Books says whether
+    there is an audiobook, and Hardcover (with a key) gives a cover when Open Library had none."""
     async with cache_lock:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as s:
             await download_covers(s)
-            if HARDCOVER_TOKEN:
-                try:
-                    await enrich(lambda title, author: hardcover_book(s, title, author))
-                except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError, ValueError) as err:
-                    print(f"Hardcover lookup stopped, will retry on the next add or restart: {err}")
-                await download_covers(s)
+
+            async def find(title, author):
+                hit = await hardcover_book(s, title, author) if HARDCOVER_TOKEN else None
+                return (hit[0] if hit else None), await apple_audiobook(s, title, author)
+            try:
+                await enrich(find)
+            except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError, ValueError) as err:
+                print(f"Book lookup stopped, will retry on the next add or restart: {err}")
+            await download_covers(s)
 
 
 def start_caching():
@@ -437,9 +441,10 @@ async def hardcover_series(session, name):
     return (await hardcover(session, SERIES_QUERY, {"name": name}))["series"]
 
 
-# ---------- covers and audiobooks (Hardcover) ----------
+# ---------- covers (Hardcover) and audiobooks (Apple Books) ----------
 # Goodreads exports of Kindle and self-published books have no ISBN, so Open Library has no cover for them.
-# Hardcover's search finds them by title and author, and says whether an audiobook exists.
+# Hardcover's search finds them by title and author. Its audiobook flag misses many books, so audiobooks come
+# from Apple's free search instead (no key needed).
 
 SEARCH_QUERY = """query ($q: String!) { search(query: $q, query_type: "Book", per_page: 5) { results } }"""
 
@@ -458,8 +463,38 @@ async def hardcover_book(session, title, author):
     return pick_hit(((data.get("search") or {}).get("results") or {}).get("hits") or [], author)
 
 
+apple_lock = asyncio.Lock()
+
+
+def plain(text):
+    """Lowercase without accents, so "Shōgun" matches "Shogun"."""
+    return unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
+
+
+def audiobook_match(result, title, author):
+    """An Apple result for this book: the name starts with the title and the author's surname matches."""
+    name = re.sub(r"\(unabridged\)|\(abridged\)", "", plain(result.get("collectionName"))).strip()
+    short = re.split(r"[:(]", plain(title))[0].strip()
+    first_author = (author or "").split(",")[0]
+    return bool(short) and name.startswith(short) and (not first_author or
+                                                       surname(plain(result.get("artistName"))) == surname(plain(first_author)))
+
+
+async def apple_audiobook(session, title, author):
+    """Whether Apple Books sells an audiobook of it. UK store first (UK titles like The Painted Man), then US."""
+    for country in ("gb", "us"):
+        async with apple_lock:  # Apple allows about 20 searches a minute
+            await asyncio.sleep(3)
+            async with session.get("https://itunes.apple.com/search", params={
+                    "term": f"{title} {author}".strip(), "media": "audiobook", "limit": 10, "country": country}) as r:
+                data = await r.json(content_type=None)  # Apple labels its JSON as text/javascript
+        if any(audiobook_match(x, title, author) for x in data.get("results") or []):
+            return True
+    return False
+
+
 async def enrich(find):
-    """Ask once per book; a book Hardcover doesn't know is marked as having no audiobook."""
+    """Ask once per book; a book nobody knows is marked as having no audiobook."""
     with db() as con:
         rows = con.execute("SELECT id, title, author FROM books WHERE audiobook IS NULL").fetchall()
     for r in rows:
