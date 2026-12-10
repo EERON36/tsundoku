@@ -200,7 +200,9 @@ def looks_like(title, text):
     but a different book doesn't: "Mark of the Fool 3" must not become "Fool Moon"."""
     typed = re.findall(r"[a-z0-9']+", plain(text))
     words = [w for w in re.findall(r"[a-z0-9']+", plain(title.split(":")[0])) if w not in SMALL_WORDS]
-    return bool(words) and all(w in typed or difflib.get_close_matches(w, typed, 1, 0.75) for w in words)
+    numbers = set(re.findall(r"\d+", plain(title)))
+    return (bool(words) and all(w in typed or difflib.get_close_matches(w, typed, 1, 0.75) for w in words)
+            and all(n in numbers for n in typed if n.isdigit()))  # "Mark of the Fool 3" isn't book 1
 
 
 async def lookup(text):

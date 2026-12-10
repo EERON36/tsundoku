@@ -239,6 +239,8 @@ class CandidatesTest(unittest.TestCase):
         self.assertTrue(t.looks_like("Mistborn: The Final Empire", "mistborn brandon sanderson"))
         self.assertTrue(t.looks_like("Blood over Bright Haven", "Blood Over Bright Haven M. L. Wang"))
         self.assertFalse(t.looks_like("Fool Moon", "Mark of the Fool 3"))
+        self.assertFalse(t.looks_like("Mark of the Fool", "Mark of the Fool 3"))
+        self.assertTrue(t.looks_like("Mark of the Fool 3", "Mark of the Fool 3"))
         self.assertFalse(t.looks_like("The Conspirators Hierarchy", "Mark of the Fool 3 J.M. Clarke"))
 
     def test_initials_get_spaces(self):
