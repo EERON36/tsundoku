@@ -719,7 +719,7 @@ box-shadow:0 1px 2px rgba(0,0,0,.18),0 2px 6px rgba(0,0,0,.1);background:var(--f
 background:var(--raised);border:1px solid var(--line);border-radius:14px}
 .card h3{font-size:1.6rem;line-height:1.2;margin:0}
 .card .meta{font-size:1.1rem;margin-top:.4rem}
-.card .actions{display:flex;gap:.75rem;flex-wrap:wrap;margin-top:1.75rem}
+.card .actions{display:flex;gap:.75rem;flex-wrap:wrap;justify-content:flex-start;margin-top:1.75rem}
 .card .btn{font-size:1.05rem;min-height:2.9rem;padding:.6rem 1.3rem}
 .pick-count{color:var(--muted);margin:0 0 1rem}
 .import{padding:0 .6rem}
