@@ -1,3 +1,4 @@
+import datetime
 """Run with: python -m unittest"""
 import io
 import os
@@ -215,6 +216,26 @@ class TsundokuTest(unittest.IsolatedAsyncioTestCase):
         data = await (await self.web.get("/api/books")).json()
         self.assertEqual(data["count"], 1)
         self.assertEqual(data["latest"], FAKE["title"])
+
+    async def test_discord_commands_and_year(self):
+        for title in ("Mark of the Fool 2", "Mark of the Fool 3", "Dune"):
+            t.add_book({"title": title, "author": "A", "cover": None, "link": None})
+        t.set_status(t.find_book("fool 2")["id"], "finished")
+        self.assertEqual(t.find_book("fool 2")["title"], "Mark of the Fool 2")
+        self.assertIsNone(t.find_book("fool 4"))  # never the wrong number
+        self.assertEqual(t.find_book("mark of the fool")["title"], "Mark of the Fool 3")  # unread beats finished
+        self.assertEqual(t.find_book("dnue")["title"], "Dune")  # typo
+
+        self.assertIn("Started: **Mark of the Fool 3**", await t.command("!start fool 3"))
+        self.assertIn("Finished: **Mark of the Fool 3**\nMark it on Goodreads", await t.command("!finish fool 3"))
+        self.assertIn("Couldn't find", await t.command("!dnf nothing like it"))
+        self.assertIn("!finish book", await t.command("!huh"))
+        year = datetime.date.today().year
+        self.assertEqual(await t.command("!year"), f"You finished 2 books in {year}.")
+        self.assertIn(f"You finished 2 books in {year}.", await (await self.web.get("/")).text())
+        with patch.object(t, "lookup", fake_lookup), patch.object(t, "start_caching", lambda: None):
+            self.assertIn("Started:", await t.command("!start a brand new book"))  # added when missing
+        self.assertEqual(len(t.list_books("reading")), 1)
 
     async def test_undo_by_post_or_reply(self):
         a = t.add_book(FAKE, msg_id=111)

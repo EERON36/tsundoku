@@ -54,7 +54,8 @@ COLUMNS = {  # added after version 1; old databases get them on startup
     "goodreads_id": "INTEGER",
     "series": "TEXT",
     "series_no": "TEXT",
-    "audiobook": "INTEGER",  # from Hardcover: 1 yes, 0 no, NULL not asked yet
+    "audiobook": "INTEGER",  # from Apple Books: 1 yes, 0 no, NULL not asked yet
+    "finished_on": "TEXT",  # date marked finished, for the yearly count
 }
 
 
@@ -117,7 +118,8 @@ STATUSES = ("reading", "to-read", "finished", "dnf")
 
 def set_status(book_id, status):
     with db() as con:
-        con.execute("UPDATE books SET status = ? WHERE id = ?", (status, book_id))
+        con.execute("UPDATE books SET status = ?, finished_on = CASE WHEN ? = 'finished' "
+                    "THEN COALESCE(finished_on, date('now')) END WHERE id = ?", (status, status, book_id))
         return con.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
 
 
@@ -125,6 +127,41 @@ def list_books(status):
     with db() as con:
         return con.execute("SELECT * FROM books WHERE status = ? ORDER BY added DESC, id DESC",
                            (status,)).fetchall()
+
+
+def finished_by_year():
+    """[(year, count)], newest first, for books with a finished date."""
+    with db() as con:
+        return con.execute("SELECT substr(finished_on, 1, 4), count(*) FROM books WHERE status = 'finished' "
+                           "AND finished_on IS NOT NULL GROUP BY 1 ORDER BY 1 DESC").fetchall()
+
+
+def year_text():
+    years = finished_by_year()
+    if not years:
+        return "No finished books with a date yet."
+    (year, n), rest = years[0], years[1:4]
+    return (f"You finished {n} book{'s' * (n != 1)} in {year}."
+            + "".join(f" {y}: {c}." for y, c in rest))
+
+
+def find_book(text):
+    """The list book whose title best matches typed text. Reading books win, then to-read.
+    Any number typed must be in the title, so "fool 4" never picks book 3."""
+    want = plain(text).strip()
+    numbers = re.findall(r"\d+", want)
+    with db() as con:
+        rows = con.execute("SELECT * FROM books ORDER BY status = 'reading' DESC, status = 'to-read' DESC, "
+                           "added DESC").fetchall()
+    rows = [r for r in rows if all(n in re.findall(r"\d+", plain(r["title"])) for n in numbers)]
+    for r in rows:
+        if want and want in plain(r["title"]):
+            return r
+    titles = {}
+    for r in rows:
+        titles.setdefault(plain(r["title"]), r)  # first one wins, so reading beats finished
+    hit = difflib.get_close_matches(want, list(titles), 1, 0.6)
+    return titles[hit[0]] if hit else None
 
 
 def goodreads_url(b):
@@ -164,18 +201,19 @@ def import_goodreads(text):
             isbn = r["ISBN13"].strip('="')
             cover = f"https://covers.openlibrary.org/b/isbn/{isbn}-M.jpg" if isbn else None
             date = r["Date Added"].replace("/", "-") or None
+            read_on = (r.get("Date Read") or "").replace("/", "-") or None if status == "finished" else None
             old = (con.execute("SELECT id FROM books WHERE goodreads_id = ?", (gid,)).fetchone()
                    or con.execute("SELECT id FROM books WHERE goodreads_id IS NULL AND lower(title) = lower(?)",
                                   (title,)).fetchone())
             if old:
                 con.execute("UPDATE books SET title = ?, author = ?, status = ?, goodreads_id = ?, series = ?, "
-                            "series_no = ?, cover = COALESCE(cover, ?) WHERE id = ?",
-                            (title, author, status, gid, series, series_no, cover, old["id"]))
+                            "series_no = ?, cover = COALESCE(cover, ?), finished_on = COALESCE(?, finished_on) WHERE id = ?",
+                            (title, author, status, gid, series, series_no, cover, read_on, old["id"]))
                 updated += 1
             else:
-                con.execute("INSERT INTO books (title, author, status, goodreads_id, series, series_no, cover, added) "
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, date('now')))",
-                            (title, author, status, gid, series, series_no, cover, date))
+                con.execute("INSERT INTO books (title, author, status, goodreads_id, series, series_no, cover, added, "
+                            "finished_on) VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, date('now')), ?)",
+                            (title, author, status, gid, series, series_no, cover, date, read_on))
                 added += 1
     return added, updated
 
@@ -337,6 +375,8 @@ async def on_ready():
 async def on_message(msg):
     if msg.author.bot or msg.channel.id != CHANNEL_ID or not msg.content.strip():
         return
+    if msg.content.startswith("!"):
+        return await msg.reply(await command(msg.content.strip()), mention_author=False, suppress_embeds=True)
     async with msg.channel.typing():
         book = await lookup(msg.content.strip()[:200])  # an embed title holds at most 256 characters
     book_id = add_book(book, msg.id)
@@ -356,6 +396,36 @@ async def on_message(msg):
             except discord.NotFound:
                 pass  # the reply was undone while the cover downloaded
     start_caching()  # Hardcover: audiobook, and a cover if Open Library had none
+
+
+COMMANDS = {"!start": "reading", "!reading": "reading", "!finish": "finished", "!finished": "finished",
+            "!done": "finished", "!dnf": "dnf"}
+DONE_WORDS = {"reading": "Started", "finished": "Finished", "dnf": "Set aside"}
+HELP = ("Commands: `!start book`, `!finish book`, `!dnf book`, `!year`. "
+        "Type part of the title, like `!finish fool 3`.")
+
+
+async def command(text):
+    """Discord commands in the reading channel. Returns the reply text."""
+    word, _, rest = text.partition(" ")
+    word, rest = word.lower(), rest.strip()[:200]
+    if word == "!year":
+        return year_text()
+    status = COMMANDS.get(word)
+    if not status or not rest:
+        return HELP
+    row = find_book(rest)
+    if not row and status == "reading":  # starting a book that isn't on the list yet: add it
+        book = await lookup(rest)
+        row = {"id": add_book(book)}
+        start_caching()
+    if not row:
+        return f"Couldn't find \"{rest}\" on your list."
+    row = set_status(row["id"], status)
+    reply = f"{DONE_WORDS[status]}: **{row['title']}**"
+    if status != "reading" or row["goodreads_id"]:
+        reply += f"\nMark it on Goodreads: {goodreads_url(row)}"
+    return reply
 
 
 @client.event
@@ -665,6 +735,7 @@ box-shadow:0 1px 2px rgba(0,0,0,.18),0 2px 6px rgba(0,0,0,.1);background:var(--f
 .now .row+.row::before{left:4.6rem;right:.75rem}
 .now h3{font-size:1.08rem}
 .empty{color:var(--muted);padding:1.5rem .6rem;margin:0}
+.years{font-size:1.05rem;margin:0 0 1rem}
 .import{padding:0 .6rem}
 .import p{color:var(--muted);margin:0 0 1.25rem;max-width:36rem}
 .import form{display:flex;flex-wrap:wrap;gap:1rem;align-items:center}
@@ -824,7 +895,8 @@ async def index(_):
     tab_list = [("to-read", count_heading("to-read", lists["to-read"]),
                  rows_or("to-read", "Nothing waiting. Post a book in Discord or add one above.")),
                 ("finished", count_heading("finished", lists["finished"]),
-                 rows_or("finished", "No finished books yet.")),
+                 (f'<p class="years">{html.escape(year_text())}</p>' if finished_by_year() else "")
+                 + rows_or("finished", "No finished books yet.")),
                 ("dnf", count_heading("dnf", lists["dnf"]),
                  rows_or("dnf", "No books set aside.")),
                 ("import", "Import",
