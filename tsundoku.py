@@ -54,7 +54,7 @@ COLUMNS = {  # added after version 1; old databases get them on startup
     "goodreads_id": "INTEGER",
     "series": "TEXT",
     "series_no": "TEXT",
-    "audiobook": "INTEGER",  # from Hardcover: 1 yes, 0 no, NULL not asked yet
+    "audiobook": "INTEGER",  # from Apple Books: 1 yes, 0 no, NULL not asked yet
 }
 
 
@@ -125,6 +125,25 @@ def list_books(status):
     with db() as con:
         return con.execute("SELECT * FROM books WHERE status = ? ORDER BY added DESC, id DESC",
                            (status,)).fetchall()
+
+
+def find_book(text):
+    """The list book whose title best matches typed text. Reading books win, then to-read.
+    Any number typed must be in the title, so "fool 4" never picks book 3."""
+    want = plain(text).strip()
+    numbers = re.findall(r"\d+", want)
+    with db() as con:
+        rows = con.execute("SELECT * FROM books ORDER BY status = 'reading' DESC, status = 'to-read' DESC, "
+                           "added DESC").fetchall()
+    rows = [r for r in rows if all(n in re.findall(r"\d+", plain(r["title"])) for n in numbers)]
+    for r in rows:
+        if want and want in plain(r["title"]):
+            return r
+    titles = {}
+    for r in rows:
+        titles.setdefault(plain(r["title"]), r)  # first one wins, so reading beats finished
+    hit = difflib.get_close_matches(want, list(titles), 1, 0.6)
+    return titles[hit[0]] if hit else None
 
 
 def goodreads_url(b):
@@ -337,6 +356,8 @@ async def on_ready():
 async def on_message(msg):
     if msg.author.bot or msg.channel.id != CHANNEL_ID or not msg.content.strip():
         return
+    if msg.content.startswith("!"):
+        return await msg.reply(await command(msg.content.strip()), mention_author=False, suppress_embeds=True)
     async with msg.channel.typing():
         book = await lookup(msg.content.strip()[:200])  # an embed title holds at most 256 characters
     book_id = add_book(book, msg.id)
@@ -356,6 +377,34 @@ async def on_message(msg):
             except discord.NotFound:
                 pass  # the reply was undone while the cover downloaded
     start_caching()  # Hardcover: audiobook, and a cover if Open Library had none
+
+
+COMMANDS = {"!start": "reading", "!reading": "reading", "!finish": "finished", "!finished": "finished",
+            "!done": "finished", "!dnf": "dnf"}
+DONE_WORDS = {"reading": "Started", "finished": "Finished", "dnf": "Set aside"}
+HELP = ("Commands: `!start book`, `!finish book`, `!dnf book`. "
+        "Type part of the title, like `!finish fool 3`.")
+
+
+async def command(text):
+    """Discord commands in the reading channel. Returns the reply text."""
+    word, _, rest = text.partition(" ")
+    word, rest = word.lower(), rest.strip()[:200]
+    status = COMMANDS.get(word)
+    if not status or not rest:
+        return HELP
+    row = find_book(rest)
+    if not row and status == "reading":  # starting a book that isn't on the list yet: add it
+        book = await lookup(rest)
+        row = {"id": add_book(book)}
+        start_caching()
+    if not row:
+        return f"Couldn't find \"{rest}\" on your list."
+    row = set_status(row["id"], status)
+    reply = f"{DONE_WORDS[status]}: **{row['title']}**"
+    if status != "reading" or row["goodreads_id"]:
+        reply += f"\nMark it on Goodreads: {goodreads_url(row)}"
+    return reply
 
 
 @client.event
@@ -665,6 +714,14 @@ box-shadow:0 1px 2px rgba(0,0,0,.18),0 2px 6px rgba(0,0,0,.1);background:var(--f
 .now .row+.row::before{left:4.6rem;right:.75rem}
 .now h3{font-size:1.08rem}
 .empty{color:var(--muted);padding:1.5rem .6rem;margin:0}
+.pick{max-width:44rem}
+.card{display:grid;grid-template-columns:11rem 1fr;gap:2rem;align-items:center;padding:1.75rem;
+background:var(--raised);border:1px solid var(--line);border-radius:14px}
+.card h3{font-size:1.6rem;line-height:1.2;margin:0}
+.card .meta{font-size:1.1rem;margin-top:.4rem}
+.card .actions{display:flex;gap:.75rem;flex-wrap:wrap;justify-content:flex-start;margin-top:1.75rem}
+.card .btn{font-size:1.05rem;min-height:2.9rem;padding:.6rem 1.3rem}
+.pick-count{color:var(--muted);margin:0 0 1rem}
 .import{padding:0 .6rem}
 .import p{color:var(--muted);margin:0 0 1.25rem;max-width:36rem}
 .import form{display:flex;flex-wrap:wrap;gap:1rem;align-items:center}
@@ -688,6 +745,7 @@ main{padding:0 1rem}
 .content{padding-top:1.5rem}
 .row,.now .row{grid-template-columns:2rem 1fr}
 .row .actions{grid-column:2;justify-content:flex-start}
+.card{grid-template-columns:1fr;justify-items:start;padding:1.25rem}.card .cover{width:8rem}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 """
@@ -734,6 +792,14 @@ def heading(b):
     series = f' · {e(b["series"])} #{e(b["series_no"])}' if b["series"] else ""
     audio = ' <span class="tag">Audiobook</span>' if b["audiobook"] else ""
     return f'<h3>{title}{audio}</h3><p class="meta">{e(b["author"])}{series}</p>'
+
+
+def card(b):
+    """One To read book, big, for the Pick next view."""
+    start = (f'<form method="post" action="/books/{b["id"]}/reading" target="_blank" '
+             'onsubmit="setTimeout(()=>location.reload(),300)"><button class="btn primary">Start reading</button></form>')
+    return (f'<article class="card" hidden>{cover(b)}<div>{heading(b)}<div class="actions">{start}'
+            '<button type="button" class="btn next">Not now</button></div></div></article>')
 
 
 def row(b):
@@ -790,6 +856,18 @@ find.addEventListener("keydown", e => {
   if (e.key === "Escape") { find.value = ""; search(); }
   if (e.key === "Enter" && matches) e.preventDefault();
 });
+// Pick next: To read books one at a time, in a new random order on every visit.
+const cards = [...document.querySelectorAll(".card")].sort(() => Math.random() - .5);
+let at = 0;
+function showCard() {
+  cards.forEach((c, i) => c.hidden = i !== at);
+  const count = document.querySelector(".pick-count");
+  if (count) count.textContent = "Book " + (at + 1) + " of " + cards.length;
+}
+document.querySelectorAll(".next").forEach(b => b.addEventListener("click", () => {
+  at = (at + 1) % cards.length; showCard(); cards[at].querySelector(".next").focus();
+}));
+showCard();
 const start = location.hash.slice(1);
 show(tabs.some(t => t.dataset.tab === start) ? start : "to-read");
 </script>"""
@@ -823,6 +901,10 @@ async def index(_):
 
     tab_list = [("to-read", count_heading("to-read", lists["to-read"]),
                  rows_or("to-read", "Nothing waiting. Post a book in Discord or add one above.")),
+                ("pick", "Pick next",
+                 '<div class="pick"><p class="pick-count" aria-live="polite"></p>'
+                 + "".join(map(card, lists["to-read"])) + '</div>' if lists["to-read"]
+                 else '<p class="empty sheet">Nothing to pick from yet.</p>'),
                 ("finished", count_heading("finished", lists["finished"]),
                  rows_or("finished", "No finished books yet.")),
                 ("dnf", count_heading("dnf", lists["dnf"]),
